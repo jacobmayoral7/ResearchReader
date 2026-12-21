@@ -775,9 +775,9 @@ async function readIntoMemory(file) {
 
 const BLOCKED_FILE_MESSAGE =
   "Your computer wouldn't let the app read that file. The PDF itself is probably fine.\n\n" +
-  "On a Mac: open System Settings, then Privacy & Security, then Files & Folders. " +
-  "Under Google Chrome, turn on Desktop, Documents and Downloads. Then quit Chrome completely and open the app again.\n\n" +
-  "If the file is in Google Drive or iCloud, copy it to your Downloads folder first and add that copy.";
+  "First, quit Google Chrome completely (on a Mac, click Chrome and press Command-Q), then open the app again. " +
+  "This often happens when Chrome has updated itself and hasn't restarted.\n\n" +
+  "If it still happens on a Mac: System Settings, Privacy & Security, Files & Folders, and check that Google Chrome may read the folder your file is in.";
 
 async function ingestFile(file, titleHint, open = true) {
   els["upload-progress"].classList.remove("hidden");
