@@ -1,4 +1,4 @@
-const CACHE_NAME = "read-aloud-v17";
+const CACHE_NAME = "read-aloud-v18";
 const CORE_ASSETS = [
   "./",
   "./index.html",
