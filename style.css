@@ -380,6 +380,62 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent);
 .pron-list li { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--border); font-size: 0.9rem; }
 .pron-list .pron-empty { color: var(--muted); }
 
+/* Pictures */
+.fig { margin: 24px 0; }
+.fig-frame {
+  display: block;
+  margin: 0 auto;
+  padding: 0;
+  max-width: 100%;
+  border: 1px solid var(--border);
+  background: #fff;
+  cursor: zoom-in;
+  overflow: hidden;
+}
+.fig-frame img { display: block; width: 100%; height: auto; }
+.fig-frame.whole-page { width: min(100%, 360px); aspect-ratio: 612 / 792; }
+.fig-frame.whole-page:has(img) { aspect-ratio: auto; }
+.reading-pane.skip-extras-active .figure-caption,
+.reading-pane .figure-caption { display: block; margin-bottom: 20px; opacity: 1; text-align: center; font-family: var(--ui); font-size: 0.7em; }
+.reading-pane .page-marker button { border: 0; background: none; padding: 2px 0; font: inherit; color: inherit; }
+.reading-pane .page-marker button:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.attach-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 24px; font-family: var(--ui); font-size: 0.875rem; color: var(--muted); }
+.viewer { width: min(960px, calc(100vw - 24px)); max-height: 92vh; padding: 16px 20px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); color: var(--text); }
+.viewer::backdrop { background: rgba(10, 20, 16, 0.6); }
+.viewer h3 { margin: 0; font-family: var(--serif); }
+.viewer-body { min-height: 200px; overflow: auto; }
+.viewer-body img { display: block; max-width: 100%; margin: 0 auto; background: #fff; }
+
+/* Notes */
+.reading-pane .noted { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 6px; }
+.reading-pane .margin-note {
+  display: block;
+  width: calc(100% - 28px);
+  margin: 10px 0 14px 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-family: var(--ui);
+  font-size: 0.75em;
+  line-height: 1.55;
+  color: var(--accent);
+  white-space: pre-wrap;
+}
+.sheet.wide { width: min(620px, calc(100vw - 32px)); }
+.note-quote { margin: 0 0 12px; font-family: var(--serif); font-size: 0.95rem; line-height: 1.6; max-height: 30vh; overflow: auto; }
+.note-text { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); font: inherit; font-size: 0.95rem; line-height: 1.5; resize: vertical; }
+.sheet-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.sheet-actions #note-remove { margin-right: auto; }
+.sheet-actions button:disabled { opacity: 0.45; cursor: default; }
+.notes-list { list-style: none; margin: 0; padding: 0; max-height: 56vh; overflow-y: auto; }
+.notes-list li { display: flex; align-items: flex-start; gap: 12px; padding: 14px 0; border-top: 1px solid var(--border); }
+.note-jump { flex: 1; min-width: 0; border: 0; background: none; padding: 0; text-align: left; }
+.note-jump small { display: block; color: var(--muted); font-size: 0.75rem; margin-bottom: 4px; }
+.note-jump q { display: block; font-family: var(--serif); font-size: 0.9rem; line-height: 1.55; }
+.note-jump p { margin: 8px 0 0; font-size: 0.875rem; line-height: 1.5; color: var(--accent); white-space: pre-wrap; }
+.notes-list .notes-empty { color: var(--muted); font-size: 0.9rem; line-height: 1.5; }
+
 /* Drag and drop */
 body.dragging::after {
   content: "Drop the PDF to add it";
@@ -406,6 +462,9 @@ body.dragging::after {
   .transport { grid-area: transport; justify-content: center; }
   .speed { grid-area: speed; }
   .player-side { grid-area: side; }
+  .player-main { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  .speed input[type="range"] { width: 100%; min-width: 0; }
+  .reader-title { visibility: hidden; }
   .url-form .btn { padding: 0 12px; }
   .doc-card { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "title title" "meta meta" "bar bar" "select delete"; row-gap: 2px; }
   .doc-card .folder-select { justify-self: start; margin-top: 10px; }

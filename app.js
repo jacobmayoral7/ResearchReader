@@ -10,9 +10,10 @@ if ("serviceWorker" in navigator) {
 }
 
 const DB_NAME = "read-aloud-db";
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE = "documents";
 const FOLDER_STORE = "folders";
+const FILE_STORE = "files"; // the original PDFs, for showing pictures and pages
 
 let db = null;
 
@@ -27,8 +28,16 @@ function openDB() {
       if (!database.objectStoreNames.contains(FOLDER_STORE)) {
         database.createObjectStore(FOLDER_STORE, { keyPath: "id" });
       }
+      if (!database.objectStoreNames.contains(FILE_STORE)) {
+        database.createObjectStore(FILE_STORE, { keyPath: "id" });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    // An older copy of the app open in another window holds up the upgrade.
+    req.onblocked = () => alert("Close any other Read Aloud windows or tabs to finish updating.");
+    req.onsuccess = () => {
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -51,10 +60,28 @@ function dbGetAll() {
   });
 }
 
+function dbPutFile(id, blob) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(FILE_STORE, "readwrite");
+    tx.objectStore(FILE_STORE).put({ id, blob });
+    tx.oncomplete = () => resolve();
+    tx.onerror = tx.onabort = () => reject(tx.error);
+  });
+}
+
+function dbGetFile(id) {
+  return new Promise((resolve, reject) => {
+    const req = db.transaction(FILE_STORE, "readonly").objectStore(FILE_STORE).get(id);
+    req.onsuccess = () => resolve(req.result?.blob || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 function dbDelete(id) {
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, "readwrite");
+    const tx = db.transaction([STORE, FILE_STORE], "readwrite");
     tx.objectStore(STORE).delete(id);
+    tx.objectStore(FILE_STORE).delete(id);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -242,7 +269,7 @@ function groupItemsIntoLines(items, pageNum) {
       current.bold = current.bold || bold;
     } else {
       if (current) lines.push(current);
-      current = { text: str, page: pageNum, fontSize, bold, y };
+      current = { text: str, page: pageNum, fontSize, bold, y, x };
     }
     lastY = y;
     lastEndX = endX;
@@ -345,8 +372,18 @@ function buildSentences(lines, bodySize, totalPages) {
   function flushBody() {
     if (!bodyBuffer.length) return;
     const text = bodyBuffer.map(b => b.text).join(" ");
-    const page = bodyBuffer[bodyBuffer.length - 1].page;
-    splitSentences(text).forEach(s => sentences.push({ text: s, page, type: "body" }));
+    // Each sentence belongs to the page it starts on, even when the run of lines
+    // it came from continues onto later pages.
+    let offset = 0;
+    const starts = bodyBuffer.map(b => { const at = offset; offset += b.text.length + 1; return { at, page: b.page }; });
+    let cursor = 0;
+    let line = 0;
+    splitSentences(text).forEach(s => {
+      const at = text.indexOf(s, cursor);
+      if (at >= 0) cursor = at + s.length;
+      while (line + 1 < starts.length && starts[line + 1].at <= Math.max(at, 0)) line++;
+      sentences.push({ text: s, page: starts[line].page, type: "body" });
+    });
     bodyBuffer = [];
   }
 
@@ -560,11 +597,16 @@ async function extractPdf(file) {
   const buf = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
   const allLines = [];
+  const found = [];
 
   for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
     const page = await pdf.getPage(pageNum);
     const content = await page.getTextContent();
     allLines.push(...groupItemsIntoLines(content.items, pageNum));
+    // A page whose pictures can't be listed shouldn't stop the text from loading.
+    try { found.push(...await Figures.findOnPage(page, pageNum)); }
+    catch (err) { console.warn(`Pictures on page ${pageNum}:`, err); }
+    page.cleanup();
 
     const pct = Math.round((pageNum / pdf.numPages) * 100);
     els["upload-progress-fill"].style.width = pct + "%";
@@ -579,7 +621,10 @@ async function extractPdf(file) {
   const outline = await getPdfOutline(pdf);
   const chapters = buildChapters(sentences, outline);
 
-  return { sentences, totalPages: pdf.numPages, chapters };
+  const totalPages = pdf.numPages;
+  const figures = Figures.tidy(found, sentences, allLines);
+  pdf.destroy();
+  return { sentences, totalPages, chapters, figures };
 }
 
 // ---------- Chapters ----------
@@ -687,7 +732,7 @@ function buildChapters(sentences, outline) {
 // ---------- Upload flow ----------
 // New documents land in whichever folder you're currently browsing (or
 // ungrouped, at the top level), so uploading while inside a folder just works.
-async function saveAndOpenDoc(title, sentences, totalPages, chapters, open = true) {
+async function saveAndOpenDoc(title, sentences, totalPages, chapters, open = true, { figures, file } = {}) {
   const doc = {
     id: crypto.randomUUID(),
     title: title || "Untitled",
@@ -698,7 +743,15 @@ async function saveAndOpenDoc(title, sentences, totalPages, chapters, open = tru
     position: 0,
     chapters: chapters || [],
     folderId: state.currentFolderId,
+    figures: figures || [],
+    notes: [],
   };
+  if (file) {
+    // Keeping the file is what makes pictures possible, but never worth losing
+    // the document over if storage is short.
+    try { await dbPutFile(doc.id, file); doc.hasFile = true; }
+    catch (err) { console.warn("Couldn't keep the PDF:", err); doc.figures = []; }
+  }
   await dbPut(doc);
   state.docs.push(doc);
   renderLibrary();
@@ -711,13 +764,34 @@ async function ingestFile(file, titleHint, open = true) {
   els["upload-progress"].classList.remove("hidden");
   els["upload-progress-fill"].style.width = "0%";
 
+  let stage = "read";
   try {
-    const { sentences, totalPages, chapters } = await extractPdf(file);
-    await saveAndOpenDoc((titleHint || file.name).replace(/\.pdf$/i, ""), sentences, totalPages, chapters, open);
+    // A login or "access denied" page saved with a .pdf name is the usual culprit.
+    const head = new TextDecoder("latin1").decode(await file.slice(0, 1024).arrayBuffer());
+    if (!head.includes("%PDF")) {
+      alert(file.size === 0
+        ? "That file is empty. If it's in iCloud or Google Drive, download it to this device first, then add it."
+        : "That file isn't a PDF, even if its name says so. It's often a sign-in or error page saved by mistake. Download the PDF again from the source.");
+      return false;
+    }
+    const { sentences, totalPages, chapters, figures } = await extractPdf(file);
+    if (sentences.reduce((n, s) => n + s.text.length, 0) < 40 * Math.min(totalPages, 5)) {
+      alert("This PDF is made of scanned pictures with no text in it, so there's nothing to read aloud. A text version, or one run through OCR, will work.");
+      return false;
+    }
+    stage = "save";
+    await saveAndOpenDoc((titleHint || file.name).replace(/\.pdf$/i, ""), sentences, totalPages, chapters, open, { figures, file });
     return true;
   } catch (err) {
     console.error(err);
-    alert("Couldn't read that PDF. It may be scanned/image-only (no selectable text) or corrupted.");
+    const detail = `${err?.name || "Error"}: ${err?.message || err}`;
+    if (err?.name === "PasswordException") {
+      alert("That PDF is password-protected. Save an unlocked copy (open it, then Print to PDF) and add that one.");
+    } else if (stage === "save") {
+      alert(`The PDF was read, but it couldn't be saved on this device.\n\n${detail}`);
+    } else {
+      alert(`Couldn't read that PDF.\n\n${detail}`);
+    }
     return false;
   } finally {
     els["upload-progress"].classList.add("hidden");
@@ -727,13 +801,29 @@ async function ingestFile(file, titleHint, open = true) {
 // A page of plain web text (from the Chrome extension's "Read this page
 // aloud" button) has no font-size data, so it's just one flat "body" flow —
 // no heading/title/boilerplate detection, unlike PDFs.
-async function ingestPlainText(title, text) {
-  const sentences = splitSentences(text).map(s => ({ text: s, page: 1, type: "body" }));
+async function ingestPlainText(title, text, images = []) {
+  const sentences = [];
+  const figures = [];
+  // Odd-numbered pieces of the split are picture markers.
+  text.split(/\u2063(\d+)\u2063/).forEach((piece, n) => {
+    if (n % 2 === 0) {
+      splitSentences(piece).forEach(s => sentences.push({ text: s, page: 1, type: "body" }));
+      return;
+    }
+    const image = images[Number(piece)];
+    if (!image) return;
+    // One "page" per picture keeps each one in its place.
+    const page = figures.length + 1;
+    sentences.forEach(s => { if (!s.placed) { s.page = page; s.placed = true; } });
+    figures.push({ page, url: image.url, caption: image.caption });
+    if (image.caption) sentences.push({ text: image.caption, page, type: "caption", placed: true });
+  });
   if (!sentences.length) {
     alert("Couldn't find readable text on that page.");
     return false;
   }
-  await saveAndOpenDoc(title, sentences, 1);
+  sentences.forEach(s => { if (!s.placed) s.page = figures.length + 1; delete s.placed; });
+  await saveAndOpenDoc(title, sentences, figures.length + 1, [], true, { figures });
   return true;
 }
 
@@ -812,8 +902,24 @@ const HTML_CLUTTER_SELECTORS =
 // together. This can't see content that a page renders via client-side JS
 // after load (React/Vue-style single-page apps) since we only have the raw
 // HTML the server returned.
-function extractReadableTextFromHTML(html) {
+function extractReadableTextFromHTML(html, baseUrl) {
   const doc = new DOMParser().parseFromString(html, "text/html");
+  const images = [];
+  // Swap each real picture for a marker, so its place in the text survives the cleanup.
+  if (baseUrl) {
+    doc.querySelectorAll("img").forEach(img => {
+      if (img.closest("nav, header, footer, aside")) return;
+      const src = img.getAttribute("data-src") || img.getAttribute("src");
+      const width = Number(img.getAttribute("width")), height = Number(img.getAttribute("height"));
+      if (!src || src.startsWith("data:") || (width && width < 120) || (height && height < 90)) return;
+      let url;
+      try { url = new URL(src, baseUrl).href; } catch { return; }
+      const figure = img.closest("figure");
+      const caption = (figure?.querySelector("figcaption")?.textContent || img.alt || "").replace(/\s+/g, " ").trim();
+      images.push({ url, caption });
+      (figure || img.closest("picture") || img).replaceWith(doc.createTextNode(` \u2063${images.length - 1}\u2063 `));
+    });
+  }
   const BLOCK_TAGS = "p, div, section, article, li, h1, h2, h3, h4, h5, h6, blockquote, tr, td, br";
 
   function cleanText(el) {
@@ -838,7 +944,7 @@ function extractReadableTextFromHTML(html) {
   }
 
   const title = (doc.querySelector("title")?.textContent || "").trim();
-  return { title, text: cleanText(best || doc.body) };
+  return { title, text: cleanText(best || doc.body), images };
 }
 
 els["url-form"].addEventListener("submit", async (e) => {
@@ -860,8 +966,8 @@ els["url-form"].addEventListener("submit", async (e) => {
       ok = await ingestFile(file, titleFromUrl(url));
     } else {
       const html = await res.text();
-      const { title, text } = extractReadableTextFromHTML(html);
-      ok = await ingestPlainText(title || titleFromUrl(url), text);
+      const { title, text, images } = extractReadableTextFromHTML(html, res.url || url);
+      ok = await ingestPlainText(title || titleFromUrl(url), text, images);
     }
     els["url-status"].textContent = "";
     if (ok) els["url-input"].value = "";
@@ -1063,7 +1169,10 @@ function openReader(id) {
   dbPut(doc);
 
   els["reader-title"].textContent = doc.title;
+  Figures.release();
   renderReadingPane(doc);
+  decorateFigures(doc);
+  markNotes(doc);
   populateChapters(doc);
   updateProgressUI();
   scrollToSentence(state.idx, false);
@@ -1074,6 +1183,7 @@ function openReader(id) {
 
 function closeReader() {
   stopSpeech();
+  Figures.release();
   els["sleep-select"].value = "0";
   setSleepTimer("0");
   if (state.currentDoc) {

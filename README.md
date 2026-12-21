@@ -16,6 +16,15 @@ A tiny personal website for reading PDFs (papers, book chapters, class readings)
 - Your documents and reading position are saved in the browser (IndexedDB), so you can
   close the tab and pick up where you left off.
 - Light/dark theme and adjustable text size.
+- **Pictures and figures** from PDFs and web pages are shown in the text (never
+  read aloud). Click one to enlarge it, or use **Show page** to see the original
+  page, which covers tables and charts that aren't stored as pictures. The PDF is
+  kept in your browser for this. Documents added earlier offer **Add the PDF
+  again**, which keeps your place and notes.
+- **Notes**: press the bookmark button (or `N`, or double-click a sentence) to mark
+  what matters, with or without a comment. **Notes** lists them all, jumps back to
+  each one, and copies or saves them as a text file. Notes stay on the device
+  where you wrote them.
 - Besides the file picker, you can paste a direct link to a PDF **or a regular
   webpage** and it'll fetch and read it (works in any browser, including
   Safari). For a webpage, it extracts the main article text using the same

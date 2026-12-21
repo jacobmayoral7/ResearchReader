@@ -29,6 +29,7 @@
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 4a8 8 0 010 16z" fill="currentColor"/></symbol>
+    <symbol id="i-note" viewBox="0 0 24 24"><path d="M7 4.5h10v15l-5-3.6-5 3.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="16" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
   </svg>
 
@@ -73,6 +74,7 @@
       <button id="back-btn" class="text-btn"><svg class="i"><use href="#i-back"/></svg>Library</button>
       <h2 id="reader-title" class="reader-title">Untitled</h2>
       <div class="topbar-actions">
+        <button id="notes-btn" class="text-btn" title="All notes">Notes<span id="notes-count"></span></button>
         <button id="font-dec" class="icon-btn" title="Smaller text">A−</button>
         <button id="font-inc" class="icon-btn" title="Larger text">A+</button>
         <button id="theme-toggle-2" class="icon-btn" title="Light or dark" aria-label="Light or dark"><svg class="i"><use href="#i-theme"/></svg></button>
@@ -123,6 +125,7 @@
 
         <div class="player-side">
           <select id="voice-select" title="Voice" aria-label="Voice"></select>
+          <button id="note-btn" class="icon-btn" title="Add a note to this sentence (N)" aria-label="Add a note"><svg class="i"><use href="#i-note"/></svg></button>
           <button id="settings-btn" class="icon-btn" title="Reading settings" aria-label="Reading settings"><svg class="i"><use href="#i-settings"/></svg></button>
         </div>
       </div>
@@ -188,8 +191,46 @@
     <ul id="pron-list" class="pron-list"></ul>
   </dialog>
 
+  <dialog id="note-dialog" class="sheet">
+    <form method="dialog" class="sheet-head">
+      <h3>Note</h3>
+      <button class="text-btn">Cancel</button>
+    </form>
+    <blockquote id="note-quote" class="note-quote"></blockquote>
+    <textarea id="note-text" class="note-text" rows="4" placeholder="Why this matters (optional)"></textarea>
+    <div class="sheet-actions">
+      <button id="note-remove" class="text-btn" type="button">Remove note</button>
+      <button id="note-save" class="btn primary" type="button">Save note</button>
+    </div>
+  </dialog>
+
+  <dialog id="notes-dialog" class="sheet wide">
+    <form method="dialog" class="sheet-head">
+      <h3>Notes</h3>
+      <button class="text-btn">Done</button>
+    </form>
+    <ul id="notes-list" class="notes-list"></ul>
+    <div class="sheet-actions">
+      <button id="notes-copy" class="btn" type="button">Copy all</button>
+      <button id="notes-download" class="btn" type="button">Save as file</button>
+    </div>
+  </dialog>
+
+  <dialog id="viewer-dialog" class="viewer">
+    <form method="dialog" class="sheet-head">
+      <h3 id="viewer-title">Page</h3>
+      <div>
+        <button id="viewer-whole" class="text-btn" type="button">Show whole page</button>
+        <button class="text-btn">Close</button>
+      </div>
+    </form>
+    <div id="viewer-body" class="viewer-body"></div>
+  </dialog>
+
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="natural.js"></script>
+  <script src="figures.js"></script>
   <script src="app.js"></script>
+  <script src="extras.js"></script>
 </body>
 </html>
