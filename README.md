@@ -68,6 +68,21 @@ A tiny personal website for reading PDFs (papers, book chapters, class readings)
   Not on iPhone: iOS stops browser speech when the screen locks, so listening with the
   screen off needs a different kind of voice (pre-rendered audio) than this app uses.
 
+## Natural voices (computers only)
+
+The voice menu starts with six natural voices from
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), run in the
+browser through [kokoro-js](https://www.npmjs.com/package/kokoro-js). They need a
+one-time download of about 330 MB and a browser with WebGPU (current Chrome or
+Edge). Speech is generated on your computer; your documents are never sent anywhere.
+The next two sentences are prepared ahead, so there is no gap between sentences.
+Phones and tablets use the device's own voices, because the model is too heavy for
+them. Word highlighting with these voices is paced by word length, so it is
+approximate, and the pitch control applies to device voices only.
+
+Reading options (what to skip, one chapter at a time, sleep timer, pitch,
+pronunciations) are behind the settings button next to the voice menu.
+
 ## Running it locally
 
 No build step needed — it's plain HTML/CSS/JS. Just serve the folder, e.g.:

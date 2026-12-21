@@ -114,6 +114,8 @@ const els = {};
   "chapter-bar", "chapter-select", "chapter-prev", "chapter-next", "chapter-only", "speech-notice",
   "back15-btn", "fwd15-btn", "skip-refs", "sleep-select", "sleep-left",
   "pron-btn", "pron-dialog", "pron-form", "pron-from", "pron-to", "pron-list",
+  "settings-btn", "settings-dialog", "pitch-setting", "player-note",
+  "voice-offer", "voice-offer-text", "voice-offer-bar", "voice-offer-fill", "voice-download", "voice-later",
 ].forEach(id => { els[id] = document.getElementById(id); });
 
 // ---------- Theme ----------
@@ -922,7 +924,7 @@ function renderFoldersBar() {
       const count = state.docs.filter(d => d.folderId === folder.id).length;
       const card = document.createElement("div");
       card.className = "folder-card";
-      card.innerHTML = `📁 <span class="folder-name"></span> <span class="folder-count">${count}</span> <button class="folder-delete-btn" title="Delete folder">✕</button>`;
+      card.innerHTML = `<span class="folder-name"></span> <span class="folder-count">${count}</span> <button class="folder-delete-btn" title="Delete folder" aria-label="Delete folder">✕</button>`;
       card.querySelector(".folder-name").textContent = folder.name;
       card.addEventListener("click", () => openFolder(folder.id));
       card.querySelector(".folder-delete-btn").addEventListener("click", async (ev) => {
@@ -1008,10 +1010,10 @@ function renderLibrary() {
   els["folder-back-btn"].classList.toggle("hidden", !inFolder);
   if (inFolder) {
     const folder = state.folders.find(f => f.id === state.currentFolderId);
-    els["library-title"].textContent = folder ? `📁 ${folder.name}` : "📚 Read Aloud";
+    els["library-title"].textContent = folder ? folder.name : "Read Aloud";
     if (!folder) state.currentFolderId = null; // folder was deleted elsewhere; fall back
   } else {
-    els["library-title"].textContent = "📚 Read Aloud";
+    els["library-title"].textContent = "Read Aloud";
   }
 
   renderFoldersBar();
@@ -1026,9 +1028,9 @@ function renderLibrary() {
     card.className = "doc-card";
     const pct = doc.sentences.length ? Math.round((doc.position / doc.sentences.length) * 100) : 0;
     card.innerHTML = `
-      <button class="delete-btn" title="Delete">✕</button>
+      <button class="delete-btn">Delete</button>
       <h3></h3>
-      <div class="meta">${doc.totalPages} page${doc.totalPages === 1 ? "" : "s"} · ${pct}% read</div>
+      <div class="meta">${doc.totalPages} page${doc.totalPages === 1 ? "" : "s"}, ${pct}% read</div>
       <div class="card-progress-bar"><div class="card-progress-fill" style="width:${pct}%"></div></div>
     `;
     card.querySelector("h3").textContent = doc.title;
@@ -1185,7 +1187,7 @@ function updateProgressUI() {
   const doc = state.currentDoc;
   if (!doc) return;
   const total = doc.sentences.length;
-  els["progress-text"].textContent = `Sentence ${Math.min(state.idx + 1, total)} / ${total} · Page ${doc.sentences[Math.min(state.idx, total - 1)]?.page ?? "-"}`;
+  els["progress-text"].textContent = `Page ${doc.sentences[Math.min(state.idx, total - 1)]?.page ?? "-"} of ${doc.totalPages}`;
   const pct = total ? (state.idx / total) * 100 : 0;
   els["reader-progress-fill"].style.width = pct + "%";
 
@@ -1223,6 +1225,8 @@ function currentVoice() {
 // Aloud window to stop.
 function hardStopSpeech() {
   speechSynthesis.cancel();
+  NaturalVoices.stop();
+  setPlayerNote("");
   clearWordHighlight();
 }
 
@@ -1321,6 +1325,132 @@ function isSkippedSentence(s) {
   if (els["skip-refs"].checked && t === "references") return true;
   return false;
 }
+
+function spokenTextFor(i) {
+  const sentence = state.currentDoc.sentences[i];
+  const chapter = state.chapterStarts.get(i);
+  let spoken = sentence.text;
+  if (els["skip-parens"].checked) spoken = stripCitationsAndAsides(spoken);
+  if (els["skip-refs"].checked) spoken = stripWebLinks(spoken);
+  spoken = applyPronunciations(spoken);
+  if (sentence.type === "heading" && spoken) spoken = `Heading: ${spoken}`;
+  // A chapter that begins mid-text (no heading line of its own) still gets announced.
+  if (chapter && chapter.kind === "chapter" && sentence.type !== "heading" && spoken) {
+    spoken = `Chapter: ${chapter.title}. ${spoken}`;
+  }
+  return spoken;
+}
+
+// ---------- Natural voices ----------
+let naturalAvailable = false;
+
+function naturalVoiceId() {
+  const value = els["voice-select"].value;
+  return value.startsWith("natural:") ? value.slice(8) : null;
+}
+
+function setPlayerNote(text) {
+  clearTimeout(setPlayerNote.timer);
+  els["player-note"].textContent = text;
+}
+
+// The next couple of sentences that will actually be read.
+function upcomingTexts(i, count) {
+  const texts = [];
+  const sentences = state.currentDoc.sentences;
+  for (let j = i + 1; j < sentences.length && texts.length < count; j++) {
+    if (isSkippedSentence(sentences[j])) continue;
+    const text = spokenTextFor(j);
+    if (text) texts.push(text);
+  }
+  return texts;
+}
+
+function speakNatural(i, spoken, voice) {
+  const sentence = state.currentDoc.sentences[i];
+  const rate = parseFloat(els["rate-slider"].value);
+  const tokens = tokenizeWords(sentence.text);
+  const length = tokens.reduce((n, t) => n + t.norm.length + 1, 0);
+
+  // Only mention preparation if it takes long enough to notice.
+  setPlayerNote.timer = setTimeout(() => { els["player-note"].textContent = "Preparing audio…"; }, 500);
+
+  NaturalVoices.speak(
+    { text: spoken, voice, rate, pause: sentence.type === "heading" ? 450 : 80 },
+    {
+      onstart: () => {
+        setPlayerNote("");
+        state.idx = i;
+        updateMediaMetadata();
+        highlightSentence(i);
+        scrollToSentence(i);
+        updateProgressUI();
+        persistPosition();
+      },
+      // The model gives no word timings, so the highlight is paced by word length.
+      onprogress: (fraction) => {
+        let seen = 0;
+        const token = tokens.find(t => (seen += t.norm.length + 1) >= fraction * length);
+        if (token) showWordHighlight(i, token);
+      },
+      onend: () => {
+        clearWordHighlight();
+        if (state.isPlaying) speakSentence(i + 1, true);
+      },
+      onerror: (err) => {
+        console.error("Natural voice error:", err);
+        stopSpeech();
+        showSpeechNotice(`The natural voice stopped: ${err.message}. Choose a voice under "This device" to keep listening.`);
+      },
+    });
+  NaturalVoices.prefetch(upcomingTexts(i, 2), voice, rate);
+}
+
+function syncVoiceControls() {
+  const natural = !!naturalVoiceId();
+  els["pitch-slider"].disabled = natural;
+  els["pitch-setting"].classList.toggle("disabled", natural);
+}
+
+function showVoiceOffer() {
+  els["voice-offer"].classList.remove("hidden");
+}
+
+els["voice-download"].addEventListener("click", async () => {
+  els["voice-download"].disabled = true;
+  els["voice-offer-bar"].classList.remove("hidden");
+  els["voice-offer-text"].textContent = "Downloading natural voices…";
+  try {
+    await NaturalVoices.load((loaded, total) => {
+      const pct = Math.round((loaded / total) * 100);
+      els["voice-offer-fill"].style.width = pct + "%";
+      els["voice-offer-text"].textContent = `Downloading natural voices… ${pct}%`;
+    });
+    els["voice-offer"].classList.add("hidden");
+    const chosen = els["voice-offer"].dataset.voice || NaturalVoices.VOICES[0].id;
+    localStorage.setItem("ra-voice-pref", `natural:${chosen}`);
+    populateVoices();
+    if (state.isPlaying) speakFrom(state.idx);
+  } catch (err) {
+    console.error(err);
+    els["voice-offer-text"].textContent = `The download didn't finish (${err.message}). Check your connection and try again.`;
+    els["voice-download"].disabled = false;
+  }
+});
+
+els["voice-later"].addEventListener("click", () => {
+  localStorage.setItem("ra-natural-declined", "1");
+  els["voice-offer"].classList.add("hidden");
+});
+
+NaturalVoices.supported().then((ok) => {
+  naturalAvailable = ok;
+  if (!ok) return;
+  populateVoices();
+  if (!NaturalVoices.downloaded() && !localStorage.getItem("ra-natural-declined")) showVoiceOffer();
+});
+
+els["settings-btn"].addEventListener("click", () => els["settings-dialog"].showModal());
 
 // ---------- Sleep timer ----------
 const sleep = { endsAt: 0, timer: null, chapter: false };
@@ -1466,15 +1596,7 @@ function speakSentence(i, auto = false) {
   }
 
   const sentence = doc.sentences[i];
-  let spoken = sentence.text;
-  if (els["skip-parens"].checked) spoken = stripCitationsAndAsides(spoken);
-  if (els["skip-refs"].checked) spoken = stripWebLinks(spoken);
-  spoken = applyPronunciations(spoken);
-  if (sentence.type === "heading" && spoken) spoken = `Heading: ${spoken}`;
-  // A chapter that begins mid-text (no heading line of its own) still gets announced.
-  if (chapter && chapter.kind === "chapter" && sentence.type !== "heading" && spoken) {
-    spoken = `Chapter: ${chapter.title}. ${spoken}`;
-  }
+  const spoken = spokenTextFor(i);
 
   if (!spoken) {
     // Nothing left to say (skipped type, or a sentence that was entirely parenthetical) — move on.
@@ -1484,6 +1606,11 @@ function speakSentence(i, auto = false) {
     updateProgressUI();
     persistPosition();
     speakSentence(i + 1, true);
+    return;
+  }
+
+  if (naturalVoiceId()) {
+    speakNatural(i, spoken, naturalVoiceId());
     return;
   }
 
@@ -1622,7 +1749,8 @@ function stopSpeech() {
 }
 
 function setPlayButton(playing) {
-  els["play-btn"].textContent = playing ? "⏸ Pause" : "▶ Play";
+  els["play-btn"].innerHTML = `<svg class="i"><use href="#i-${playing ? "pause" : "play"}"/></svg>`;
+  els["play-btn"].setAttribute("aria-label", playing ? "Pause" : "Play");
   updateMediaSession(playing);
 }
 
@@ -1675,9 +1803,10 @@ function updateMediaMetadata() {
 function updateMediaSession(playing) {
   if (!("mediaSession" in navigator)) return;
   navigator.mediaSession.playbackState = playing ? "playing" : "paused";
-  const audio = playing ? getSilentAudio() : silentAudio;
+  const standIn = playing && !naturalVoiceId();
+  const audio = standIn ? getSilentAudio() : silentAudio;
   if (audio) {
-    if (playing) audio.play().catch(() => {});
+    if (standIn) audio.play().catch(() => {});
     else audio.pause();
   }
   if (playing) updateMediaMetadata();
@@ -1738,7 +1867,16 @@ els["pitch-slider"].addEventListener("input", () => {
 });
 
 els["voice-select"].addEventListener("change", () => {
+  const natural = naturalVoiceId();
+  if (natural && !NaturalVoices.downloaded()) {
+    // Ask before a large download; keep reading with the current voice meanwhile.
+    els["voice-offer"].dataset.voice = natural;
+    populateVoices();
+    showVoiceOffer();
+    return;
+  }
   localStorage.setItem("ra-voice-pref", els["voice-select"].value);
+  syncVoiceControls();
   state.voiceFallbackTried = false;
   if (state.isPlaying) speakFrom(state.idx);
 });
@@ -1769,6 +1907,8 @@ const NOVELTY_VOICE_NAMES = new Set([
   "Albert", "Bad News", "Bahh", "Bells", "Boing", "Bubbles", "Cellos", "Fred",
   "Good News", "Jester", "Junior", "Kathy", "Organ", "Ralph", "Superstar",
   "Trinoids", "Whisper", "Wobble", "Zarvox",
+  // macOS's "Eloquence" set: very robotic
+  "Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko", "Sandy", "Shelley",
 ]);
 
 // Chrome's "Google ..." voices are streamed from Google's servers: they need a
@@ -1795,36 +1935,43 @@ function populateVoices() {
   const savedVoice = localStorage.getItem("ra-voice-pref");
   select.innerHTML = "";
 
-  const englishVoices = state.voices.filter(v => v.lang.startsWith("en"));
-  const pool = englishVoices.length ? englishVoices : state.voices;
-  const scored = pool
-    .map(v => ({ v, score: voiceScore(v) }))
-    .sort((a, b) => b.score - a.score || a.v.name.localeCompare(b.v.name));
-
-  const recommended = scored.filter(s => s.score >= 0);
-  const other = scored.filter(s => s.score < 0);
-
-  function addGroup(label, list) {
-    if (!list.length) return;
+  function addGroup(label, options) {
+    if (!options.length) return;
     const group = document.createElement("optgroup");
     group.label = label;
-    list.forEach(({ v }) => {
-      const opt = document.createElement("option");
-      opt.value = v.voiceURI;
-      opt.textContent = `${v.name} (${v.lang})`;
-      group.appendChild(opt);
-    });
+    options.forEach(([value, text]) => group.appendChild(new Option(text, value)));
     select.appendChild(group);
   }
 
-  addGroup("Recommended", recommended);
-  addGroup("Other voices", other);
-
-  if (savedVoice && [...select.options].some(o => o.value === savedVoice)) {
-    select.value = savedVoice;
-  } else if (recommended.length) {
-    select.value = recommended[0].v.voiceURI;
+  if (naturalAvailable) {
+    addGroup("Natural voices", NaturalVoices.VOICES.map(v => [`natural:${v.id}`, `${v.name}, ${v.desc}`]));
   }
+
+  const englishVoices = state.voices.filter(v => v.lang.startsWith("en"));
+  const pool = englishVoices.length ? englishVoices : state.voices;
+  const ranked = pool
+    .map(v => ({ v, score: voiceScore(v) }))
+    .sort((a, b) => b.score - a.score || a.v.name.localeCompare(b.v.name));
+  // Only the handful worth choosing from (plus whatever was picked before).
+  let shown = ranked.filter(s => s.score >= 0).slice(0, 8);
+  if (!shown.length) shown = ranked.slice(0, 8);
+  const picked = ranked.find(s => s.v.voiceURI === savedVoice);
+  if (picked && !shown.includes(picked)) shown.push(picked);
+  addGroup("This device", shown.map(({ v }) => [v.voiceURI, voiceLabel(v)]));
+
+  const has = value => [...select.options].some(o => o.value === value);
+  const firstNatural = `natural:${NaturalVoices.VOICES[0].id}`;
+  if (savedVoice && has(savedVoice)) select.value = savedVoice;
+  else if (naturalAvailable && NaturalVoices.downloaded()) select.value = firstNatural;
+  else if (shown.length) select.value = shown[0].v.voiceURI;
+  syncVoiceControls();
+}
+
+const ACCENTS = { "en-US": "American", "en-GB": "British", "en-AU": "Australian", "en-IN": "Indian", "en-IE": "Irish", "en-ZA": "South African" };
+function voiceLabel(v) {
+  const name = v.name.replace(/\s*\(English[^)]*\)\)?/i, "").trim();
+  const accent = ACCENTS[v.lang.replace("_", "-")];
+  return accent ? `${name}, ${accent}` : name;
 }
 
 speechSynthesis.onvoiceschanged = populateVoices;
@@ -1884,6 +2031,7 @@ els["pron-form"].addEventListener("submit", (e) => {
 // ---------- Keyboard shortcuts ----------
 document.addEventListener("keydown", (e) => {
   if (els["reader-view"].classList.contains("hidden")) return;
+  if (e.target.closest && e.target.closest("dialog")) return;
   if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
 
   if (e.code === "Space") {

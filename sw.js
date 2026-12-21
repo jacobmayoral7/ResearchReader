@@ -1,15 +1,19 @@
-const CACHE_NAME = "read-aloud-v13";
+const CACHE_NAME = "read-aloud-v14";
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
+  "./natural.js",
+  "./tts-worker.js",
   "./manifest.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
   "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",
   "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js",
 ];
+
+const CDN_HOSTS = ["cdnjs.cloudflare.com", "cdn.jsdelivr.net", "fonts.googleapis.com", "fonts.gstatic.com"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -22,7 +26,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("read-aloud-") && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -50,7 +54,8 @@ self.addEventListener("fetch", (event) => {
         .then(remember)
         .catch(() => caches.match(event.request).then((hit) => hit || caches.match("./index.html")))
     );
-  } else {
+  } else if (CDN_HOSTS.includes(new URL(event.request.url).hostname)) {
+    // Anything else (the voice model on Hugging Face) is left to its own cache.
     event.respondWith(
       caches.match(event.request).then((hit) => hit || fetch(event.request).then(remember))
     );
