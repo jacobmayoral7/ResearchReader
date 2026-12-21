@@ -155,6 +155,7 @@ async function attachPdf(doc, file) {
   els["upload-progress"].classList.remove("hidden");
   setPlayerNote("Finding pictures…");
   try {
+    file = await readIntoMemory(file);
     const fresh = await extractPdf(file);
     if (fresh.totalPages !== doc.totalPages) {
       alert(`That file has ${fresh.totalPages} pages, but this document has ${doc.totalPages}. Pick the same PDF.`);
@@ -179,7 +180,7 @@ async function attachPdf(doc, file) {
     openReader(doc.id);
   } catch (err) {
     console.error(err);
-    alert(`Couldn't add the pictures: ${err.message}`);
+    alert(err.name === "NotReadableError" ? BLOCKED_FILE_MESSAGE : `Couldn't add the pictures: ${err.message}`);
   } finally {
     els["upload-progress"].classList.add("hidden");
     setPlayerNote("");

@@ -760,12 +760,32 @@ async function saveAndOpenDoc(title, sentences, totalPages, chapters, open = tru
 
 // Shared by the file picker, the "paste a link" fetcher, and incoming PDFs
 // handed off from the Chrome extension.
+// Copies the whole file into memory as soon as it's chosen. A file in a cloud
+// folder can take a moment to download, so a failed read is tried again.
+async function readIntoMemory(file) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return new File([await file.arrayBuffer()], file.name, { type: "application/pdf" });
+    } catch (err) {
+      if (err.name !== "NotReadableError" || attempt === 4) throw err;
+      await new Promise(resolve => setTimeout(resolve, attempt * 1000));
+    }
+  }
+}
+
+const BLOCKED_FILE_MESSAGE =
+  "Your computer wouldn't let the app read that file. The PDF itself is probably fine.\n\n" +
+  "On a Mac: open System Settings, then Privacy & Security, then Files & Folders. " +
+  "Under Google Chrome, turn on Desktop, Documents and Downloads. Then quit Chrome completely and open the app again.\n\n" +
+  "If the file is in Google Drive or iCloud, copy it to your Downloads folder first and add that copy.";
+
 async function ingestFile(file, titleHint, open = true) {
   els["upload-progress"].classList.remove("hidden");
   els["upload-progress-fill"].style.width = "0%";
 
   let stage = "read";
   try {
+    file = await readIntoMemory(file);
     // A login or "access denied" page saved with a .pdf name is the usual culprit.
     const head = new TextDecoder("latin1").decode(await file.slice(0, 1024).arrayBuffer());
     if (!head.includes("%PDF")) {
@@ -785,7 +805,9 @@ async function ingestFile(file, titleHint, open = true) {
   } catch (err) {
     console.error(err);
     const detail = `${err?.name || "Error"}: ${err?.message || err}`;
-    if (err?.name === "PasswordException") {
+    if (err?.name === "NotReadableError") {
+      alert(BLOCKED_FILE_MESSAGE);
+    } else if (err?.name === "PasswordException") {
       alert("That PDF is password-protected. Save an unlocked copy (open it, then Print to PDF) and add that one.");
     } else if (stage === "save") {
       alert(`The PDF was read, but it couldn't be saved on this device.\n\n${detail}`);
@@ -830,8 +852,8 @@ async function ingestPlainText(title, text, images = []) {
 els["file-input"].addEventListener("change", async (e) => {
   const file = e.target.files[0];
   if (!file) return;
-  e.target.value = "";
-  ingestFile(file);
+  await ingestFile(file);
+  e.target.value = ""; // so the same file can be picked again
 });
 
 // ---------- Drag & drop (handy on desktop) ----------
@@ -1145,6 +1167,8 @@ function renderLibrary() {
     card.querySelector(".delete-btn").addEventListener("click", async (ev) => {
       ev.stopPropagation();
       if (confirm(`Delete "${doc.title}"?`)) {
+        // Otherwise closing the app would save the last-read document back again.
+        if (state.currentDoc?.id === doc.id) state.currentDoc = null;
         await dbDelete(doc.id);
         state.docs = state.docs.filter(d => d.id !== doc.id);
         renderLibrary();
