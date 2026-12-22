@@ -1183,6 +1183,7 @@ function openReader(id) {
   const doc = state.docs.find(d => d.id === id);
   if (!doc) return;
   stopSpeech();
+  if (!state.voices.length) populateVoices(); // some phones load voices late
   state.currentDoc = doc;
   state.idx = doc.position || 0;
   doc.lastOpenedAt = Date.now();
@@ -1378,8 +1379,12 @@ function currentVoice() {
 // leaves an utterance paused: "Pause" stops speaking and remembers the spot (Play
 // then re-reads that sentence), and starting playback here tells any other Read
 // Aloud window to stop.
+let speechGeneration = 0; // bumped on every stop, so late events from old speech are ignored
+
 function hardStopSpeech() {
-  speechSynthesis.cancel();
+  speechGeneration++;
+  // On iPhone, cancel() just before speak() can leave the next sentence silent.
+  if (!isIOS || speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   NaturalVoices.stop();
   setPlayerNote("");
   clearWordHighlight();
@@ -1698,6 +1703,11 @@ function speakFrom(i) {
   state.isPlaying = true;
   setPlayButton(true);
   announceSpeechClaim();
+  // iPhone and iPad want speech to start straight from the tap, with no delay.
+  if (isIOS) {
+    speakSentence(i);
+    return;
+  }
   // Speaking in the same tick as cancel() is flaky on some Chrome/macOS builds
   // (the new utterance is silently dropped), so give the cancel a moment to land.
   const token = ++speakFrom.token;
@@ -1780,11 +1790,14 @@ function speakSentence(i, auto = false) {
   // A voice that never starts (and never reports an error) looks exactly like
   // "I pressed Play and nothing happened", so watch for that explicitly.
   let started = false;
+  const generation = speechGeneration;
+  const stale = () => generation !== speechGeneration;
   const watchdog = setTimeout(() => {
-    if (!started && state.isPlaying) recoverFromSilentVoice(i, "it never started");
+    if (!stale() && !started && state.isPlaying) recoverFromSilentVoice(i, "it never started");
   }, 4000);
 
   utter.onstart = () => {
+    if (stale()) return;
     started = true;
     clearTimeout(watchdog);
     state.voiceFallbackTried = false;
@@ -1797,6 +1810,7 @@ function speakSentence(i, auto = false) {
   };
 
   utter.onboundary = (e) => {
+    if (stale()) return;
     if (e.name && e.name !== "word") return;
     const word = e.charLength ? spoken.substr(e.charIndex, e.charLength) : (spoken.slice(e.charIndex).match(/^\S+/) || [""])[0];
     const w = normWord(word);
@@ -1814,6 +1828,7 @@ function speakSentence(i, auto = false) {
 
   utter.onend = () => {
     clearTimeout(watchdog);
+    if (stale()) return;
     clearWordHighlight();
     if (!state.isPlaying) return;
     // A broken voice can report "finished" without ever speaking. Moving on
@@ -1824,11 +1839,13 @@ function speakSentence(i, auto = false) {
 
   utter.onerror = (e) => {
     clearTimeout(watchdog);
+    if (stale()) return;
     if (e.error === "interrupted" || e.error === "canceled") return;
     console.error("Speech error:", e.error);
     if (state.isPlaying) recoverFromSilentVoice(i, e.error);
   };
 
+  speakSentence.utterance = utter; // browsers can drop events from an unreferenced one
   speechSynthesis.speak(utter);
 }
 
@@ -1881,6 +1898,12 @@ async function recoverFromSilentVoice(i, reason) {
       v.lang.startsWith("en") && v.localService !== false && !isFlakyVoice(v) &&
       voiceScore(v) >= 0 && (!current || v.voiceURI !== current.voiceURI));
 
+    if (isIOS) {
+      // A retry from a timer isn't a tap, which iPhone may ignore.
+      setPlayButton(false);
+      showSpeechNotice("The voice didn't start. Tap Play to try again. If it still doesn't, swipe Read Aloud closed, reopen it, or pick another voice.");
+      return;
+    }
     if (reason === "it never started" && !(await probeVoiceStarts(alt || current))) {
       setPlayButton(false);
       showSpeechNotice(SPEECH_BLOCKED_MESSAGE);
@@ -1994,7 +2017,15 @@ els["play-btn"].addEventListener("click", () => {
     hardStopSpeech();
     setPlayButton(false);
   } else {
+    // Safari 16.4+: ask for "playback" audio, which is meant to ignore the Silent switch.
+    if (navigator.audioSession) {
+      try { navigator.audioSession.type = "playback"; } catch { /* not allowed here */ }
+    }
     speakFrom(state.idx);
+    if (isIOS && !sessionStorage.getItem("ra-silent-hint")) {
+      sessionStorage.setItem("ra-silent-hint", "1");
+      showSpeechNotice("No sound? Turn off Silent Mode on your iPhone, then turn the volume up while it's reading.");
+    }
   }
 });
 
