@@ -1937,15 +1937,15 @@ function setPlayButton(playing) {
 
 // ---------- Headphone / media-key / lock-screen controls ----------
 // Browsers only show media controls for a page that is playing real audio, and
-// speech synthesis doesn't count, so a silent looping clip stands in for it. Not
-// done on iPhone/iPad: there it can disturb speech, and iOS stops browser speech
-// when the screen locks anyway.
+// speech synthesis doesn't count, so a silent looping clip stands in for it. On
+// iPhone/iPad, playing real audio is also meant to move the page onto the media
+// channel, which the Silent switch doesn't mute.
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 let silentAudio = null;
 
 function getSilentAudio() {
-  if (silentAudio || isIOS) return silentAudio;
+  if (silentAudio) return silentAudio;
   try {
     const seconds = 10, rate = 8000, n = seconds * rate;
     const buf = new ArrayBuffer(44 + n);
@@ -2102,6 +2102,8 @@ const NOVELTY_VOICE_NAMES = new Set([
   "Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko", "Sandy", "Shelley",
 ]);
 
+const ROBOTIC_VOICE_NAMES = new Set(["Eddy", "Flo", "Grandma", "Grandpa", "Reed", "Rocko", "Sandy", "Shelley"]);
+
 // Chrome's "Google ..." voices are streamed from Google's servers: they need a
 // connection, stall on long passages, and fail silently when something's off.
 // They stay selectable, but are never the automatic default.
@@ -2150,11 +2152,16 @@ function populateVoices() {
     .map(v => ({ v, score: voiceScore(v) }))
     .sort((a, b) => b.score - a.score || a.v.name.localeCompare(b.v.name));
   // Only the handful worth choosing from (plus whatever was picked before).
-  let shown = ranked.filter(s => s.score >= 0).slice(0, 8);
+  // iPhone shares very few voices with websites, so show all the usable ones there.
+  let shown = ranked.filter(s => s.score >= 0).slice(0, isIOS ? 20 : 8);
   if (!shown.length) shown = ranked.slice(0, 8);
   const picked = ranked.find(s => s.v.voiceURI === savedVoice);
   if (picked && !shown.includes(picked)) shown.push(picked);
   addGroup("This device", shown.map(({ v }) => [v.voiceURI, voiceLabel(v)]));
+  if (isIOS) {
+    const extra = ranked.filter(s => !shown.includes(s) && ROBOTIC_VOICE_NAMES.has(s.v.name.split(" (")[0].trim()));
+    addGroup("More voices (sound robotic)", extra.map(({ v }) => [v.voiceURI, voiceLabel(v)]));
+  }
   if (naturalAvailable) {
     addGroup("Natural voices (heavy on your computer)", NaturalVoices.VOICES.map(v => [`natural:${v.id}`, `${v.name}, ${v.desc}`]));
   }
