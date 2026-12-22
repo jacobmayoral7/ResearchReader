@@ -74,8 +74,17 @@ A tiny personal website for reading PDFs (papers, book chapters, class readings)
 - **Pronunciations & skipped words**: teach it to say "ATP" as "A T P", or leave the
   replacement empty to never read a word. Saved on this device.
 - **Headphone / media-key controls** on desktop (play, pause, next, previous, ±15 s).
-  Not on iPhone: iOS stops browser speech when the screen locks, so listening with the
-  screen off needs a different kind of voice (pre-rendered audio) than this app uses.
+  On iPhone, built-in voices stop when the screen locks; use a Read Aloud voice for
+  listening with the screen off.
+
+## Read Aloud voices (default on phones)
+
+Ten small voices that make real audio on your device, using
+[mesm-tts](https://huggingface.co/mesmertech/mesm-tts) (Apache-2.0, copied into
+`voices/` with its license). Each voice downloads once (2 to 7 MB). Because they play
+like music, they are meant to keep going with Silent Mode on or the screen locked.
+Your documents are not sent anywhere. A pronunciation helper for unusual words is
+loaded from jsDelivr.
 
 ## Natural voices (computers only, optional)
 
@@ -90,8 +99,7 @@ computer. For a better voice without that cost on a Mac, download an Enhanced or
 Premium voice (System Settings, Accessibility, Spoken Content, System Voice,
 Manage Voices). Speech is generated on your computer; your documents are never sent anywhere.
 The next two sentences are prepared ahead, so there is no gap between sentences.
-Phones and tablets use the device's own voices, because the model is too heavy for
-them. Word highlighting with these voices is paced by word length, so it is
+Phones and tablets don't offer these, because the model is too heavy for them. Word highlighting with these voices is paced by word length, so it is
 approximate, and the pitch control applies to device voices only.
 
 Reading options (what to skip, one chapter at a time, sleep timer, pitch,

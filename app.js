@@ -1213,6 +1213,7 @@ function openReader(id) {
 
 function closeReader() {
   stopSpeech();
+  PhoneVoices.unload();
   Figures.release();
   NaturalVoices.unload();
   els["sleep-select"].value = "0";
@@ -1304,6 +1305,7 @@ els["chapter-prev"].addEventListener("click", () => {
 
 els["chapter-only"].addEventListener("change", () => {
   localStorage.setItem("ra-chapter-only", els["chapter-only"].checked ? "1" : "0");
+  if (state.isPlaying && ownVoiceId()) speakFrom(state.idx);
 });
 
 function updateSkipVisualState() {
@@ -1386,6 +1388,7 @@ function hardStopSpeech() {
   // On iPhone, cancel() just before speak() can leave the next sentence silent.
   if (!isIOS || speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   NaturalVoices.stop();
+  PhoneVoices.stop();
   setPlayerNote("");
   clearWordHighlight();
 }
@@ -1514,6 +1517,86 @@ function setPlayerNote(text) {
   els["player-note"].textContent = text;
 }
 
+// The same pacing for any voice that gives no word timings.
+function highlightByFraction(i, fraction) {
+  const tokens = tokenizeWords(state.currentDoc.sentences[i].text);
+  const length = tokens.reduce((n, t) => n + t.norm.length + 1, 0);
+  let seen = 0;
+  const token = tokens.find(t => (seen += t.norm.length + 1) >= fraction * length);
+  if (token) showWordHighlight(i, token);
+}
+
+// ---------- The app's own voices (phone-voices.js) ----------
+function ownVoiceId() {
+  const value = els["voice-select"].value;
+  return value.startsWith("own:") ? value.slice(4) : null;
+}
+
+// Anything that changes what would be read; audio made before such a change is stale.
+function ownVoiceKey() {
+  return [state.currentDoc.id, els["voice-select"].value, els["skip-parens"].checked, els["skip-refs"].checked,
+    els["skip-extras"].checked, els["chapter-only"].checked, sleep.chapter, localStorage.getItem("ra-pron")].join("|");
+}
+
+function speakOwn(i) {
+  const doc = state.currentDoc;
+  const source = (from) => {
+    let j = from;
+    for (; j < doc.sentences.length; j++) {
+      if (j > i && state.chapterStarts.has(j) && (els["chapter-only"].checked || sleep.chapter)) break;
+      if (isSkippedSentence(doc.sentences[j])) continue;
+      const text = spokenTextFor(j);
+      if (text) return { index: j, text, pause: doc.sentences[j].type === "heading" ? 0.45 : 0.18, after: j + 1 };
+    }
+    return { done: true, at: j };
+  };
+
+  setPlayerNote.timer = setTimeout(() => { els["player-note"].textContent = "Preparing audio…"; }, 600);
+  PhoneVoices.start({
+    voiceId: ownVoiceId(),
+    from: i,
+    rate: parseFloat(els["rate-slider"].value),
+    key: ownVoiceKey(),
+    source,
+    hooks: {
+      onSentence: (j) => {
+        setPlayerNote("");
+        state.idx = j;
+        if (sleep.endsAt && Date.now() >= sleep.endsAt) {
+          persistPosition();
+          finishSleepTimer("Sleep timer finished, so reading stopped.");
+          return;
+        }
+        updateMediaMetadata();
+        highlightSentence(j);
+        scrollToSentence(j);
+        updateProgressUI();
+        persistPosition();
+      },
+      onWord: highlightByFraction,
+      onDownloading: () => setPlayerNote("Downloading voice…"),
+      onDone: (at) => {
+        clearWordHighlight();
+        if (state.isPlaying) speakSentence(at, true); // ends the document, or parks at a chapter
+      },
+      onPaused: () => {
+        state.isPlaying = false;
+        setPlayButton(false);
+      },
+      onResumed: () => {
+        state.isPlaying = true;
+        setPlayButton(true);
+        announceSpeechClaim();
+      },
+      onError: (err) => {
+        console.error("Voice error:", err);
+        stopSpeech();
+        showSpeechNotice(`That voice stopped: ${err.message}. Check your connection, or pick another voice.`);
+      },
+    },
+  });
+}
+
 // The next couple of sentences that will actually be read.
 function upcomingTexts(i, count) {
   const texts = [];
@@ -1567,9 +1650,9 @@ function speakNatural(i, spoken, voice) {
 }
 
 function syncVoiceControls() {
-  const natural = !!naturalVoiceId();
-  els["pitch-slider"].disabled = natural;
-  els["pitch-setting"].classList.toggle("disabled", natural);
+  const fixedPitch = !!naturalVoiceId() || !!ownVoiceId();
+  els["pitch-slider"].disabled = fixedPitch;
+  els["pitch-setting"].classList.toggle("disabled", fixedPitch);
 }
 
 function showVoiceOffer() {
@@ -1647,7 +1730,12 @@ function finishSleepTimer(message) {
   showSpeechNotice(message);
 }
 
-els["sleep-select"].addEventListener("change", () => setSleepTimer(els["sleep-select"].value));
+els["sleep-select"].addEventListener("change", () => {
+  const stoppedAtChapter = sleep.chapter;
+  setSleepTimer(els["sleep-select"].value);
+  // Audio already made may run past (or stop short of) the chapter's end.
+  if (state.isPlaying && ownVoiceId() && sleep.chapter !== stoppedAtChapter) speakFrom(state.idx);
+});
 
 // ---------- Jumping around ----------
 function goToSentence(newIdx) {
@@ -1657,6 +1745,7 @@ function goToSentence(newIdx) {
   scrollToSentence(newIdx);
   updateProgressUI();
   persistPosition();
+  if (wasPlaying && ownVoiceId() && PhoneVoices.seekTo(newIdx)) return;
   if (wasPlaying) speakFrom(newIdx);
 }
 
@@ -1703,8 +1792,8 @@ function speakFrom(i) {
   state.isPlaying = true;
   setPlayButton(true);
   announceSpeechClaim();
-  // iPhone and iPad want speech to start straight from the tap, with no delay.
-  if (isIOS) {
+  // iPhone and iPad want sound to start straight from the tap, with no delay.
+  if (isIOS || ownVoiceId()) {
     speakSentence(i);
     return;
   }
@@ -1770,6 +1859,11 @@ function speakSentence(i, auto = false) {
     updateProgressUI();
     persistPosition();
     speakSentence(i + 1, true);
+    return;
+  }
+
+  if (ownVoiceId()) {
+    speakOwn(i);
     return;
   }
 
@@ -1984,7 +2078,7 @@ function updateMediaMetadata() {
 function updateMediaSession(playing) {
   if (!("mediaSession" in navigator)) return;
   navigator.mediaSession.playbackState = playing ? "playing" : "paused";
-  const standIn = playing && !naturalVoiceId();
+  const standIn = playing && !naturalVoiceId() && !ownVoiceId();
   const audio = standIn ? getSilentAudio() : silentAudio;
   if (audio) {
     if (standIn) audio.play().catch(() => {});
@@ -2014,15 +2108,23 @@ els["play-btn"].addEventListener("click", () => {
   if (state.isPlaying) {
     // Pause: stop speaking but keep the place (see note on hardStopSpeech).
     state.isPlaying = false;
-    hardStopSpeech();
+    if (ownVoiceId() && PhoneVoices.isActive()) PhoneVoices.pause(); // resumes mid-sentence
+    else hardStopSpeech();
     setPlayButton(false);
   } else {
     // Safari 16.4+: ask for "playback" audio, which is meant to ignore the Silent switch.
     if (navigator.audioSession) {
       try { navigator.audioSession.type = "playback"; } catch { /* not allowed here */ }
     }
+    if (ownVoiceId() && PhoneVoices.canResume(state.idx, ownVoiceKey())) {
+      state.isPlaying = true;
+      setPlayButton(true);
+      announceSpeechClaim();
+      PhoneVoices.resume();
+      return;
+    }
     speakFrom(state.idx);
-    if (isIOS && !sessionStorage.getItem("ra-silent-hint")) {
+    if (isIOS && !ownVoiceId() && !sessionStorage.getItem("ra-silent-hint")) {
       sessionStorage.setItem("ra-silent-hint", "1");
       showSpeechNotice("No sound? Turn off Silent Mode on your iPhone, then turn the volume up while it's reading.");
     }
@@ -2046,7 +2148,8 @@ els["next-btn"].addEventListener("click", () => {
 els["rate-slider"].addEventListener("input", () => {
   els["rate-value"].textContent = parseFloat(els["rate-slider"].value).toFixed(1) + "×";
   localStorage.setItem("ra-rate", els["rate-slider"].value);
-  if (state.isPlaying) speakFrom(state.idx);
+  if (ownVoiceId() && PhoneVoices.isActive()) PhoneVoices.setRate(parseFloat(els["rate-slider"].value));
+  else if (state.isPlaying) speakFrom(state.idx);
 });
 
 els["pitch-slider"].addEventListener("input", () => {
@@ -2068,6 +2171,8 @@ els["voice-select"].addEventListener("change", () => {
   syncVoiceControls();
   if (natural) showSpeechNotice("Natural voices use a lot of graphics power. If the computer freezes or words repeat, pick a voice under \"This device\".");
   else NaturalVoices.unload();
+  if (ownVoiceId()) speechSynthesis.cancel();
+  else PhoneVoices.unload();
   state.voiceFallbackTried = false;
   if (state.isPlaying) speakFrom(state.idx);
 });
@@ -2128,6 +2233,14 @@ if (!localStorage.getItem("ra-light-default")) {
   localStorage.setItem("ra-light-default", "1");
 }
 
+// Phones start on the app's own voices, which play with Silent Mode on. Anyone who
+// had picked a built-in one there is moved over, once.
+const isPhone = isIOS || /Android/.test(navigator.userAgent);
+if (isPhone && !localStorage.getItem("ra-own-default")) {
+  localStorage.removeItem("ra-voice-pref");
+  localStorage.setItem("ra-own-default", "1");
+}
+
 function populateVoices() {
   state.voices = speechSynthesis.getVoices();
   const select = els["voice-select"];
@@ -2157,11 +2270,14 @@ function populateVoices() {
   if (!shown.length) shown = ranked.slice(0, 8);
   const picked = ranked.find(s => s.v.voiceURI === savedVoice);
   if (picked && !shown.includes(picked)) shown.push(picked);
-  addGroup("This device", shown.map(({ v }) => [v.voiceURI, voiceLabel(v)]));
+  const own = PhoneVoices.supported() ? PhoneVoices.VOICES.map(v => [`own:${v.id}`, `${v.name}, ${v.desc}`]) : [];
+  if (isPhone) addGroup("Read Aloud voices", own);
+  addGroup(isPhone ? "Built into this phone" : "This device", shown.map(({ v }) => [v.voiceURI, voiceLabel(v)]));
   if (isIOS) {
     const extra = ranked.filter(s => !shown.includes(s) && ROBOTIC_VOICE_NAMES.has(s.v.name.split(" (")[0].trim()));
     addGroup("More voices (sound robotic)", extra.map(({ v }) => [v.voiceURI, voiceLabel(v)]));
   }
+  if (!isPhone) addGroup("Read Aloud voices", own);
   if (naturalAvailable) {
     addGroup("Natural voices (heavy on your computer)", NaturalVoices.VOICES.map(v => [`natural:${v.id}`, `${v.name}, ${v.desc}`]));
   }
@@ -2169,6 +2285,7 @@ function populateVoices() {
   // A natural voice is only ever used when picked by hand.
   const has = value => [...select.options].some(o => o.value === value);
   if (savedVoice && has(savedVoice)) select.value = savedVoice;
+  else if (isPhone && own.length) select.value = own[0][0];
   else if (shown.length) select.value = shown[0].v.voiceURI;
   syncVoiceControls();
 }
@@ -2213,6 +2330,7 @@ function savePronunciations() {
   localStorage.setItem("ra-pron", JSON.stringify(pronunciations));
   compilePronunciations();
   renderPronunciations();
+  if (state.isPlaying && ownVoiceId()) speakFrom(state.idx);
 }
 
 els["pron-btn"].addEventListener("click", () => {

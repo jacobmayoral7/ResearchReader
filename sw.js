@@ -1,10 +1,12 @@
-const CACHE_NAME = "read-aloud-v21";
+const CACHE_NAME = "read-aloud-v22";
 const CORE_ASSETS = [
   "./",
   "./index.html",
   "./style.css",
   "./app.js",
   "./natural.js",
+  "./phone-voices.js",
+  "./voices/worker.mjs",
   "./figures.js",
   "./extras.js",
   "./tts-worker.js",
