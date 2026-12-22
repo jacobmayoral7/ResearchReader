@@ -77,13 +77,18 @@ A tiny personal website for reading PDFs (papers, book chapters, class readings)
   Not on iPhone: iOS stops browser speech when the screen locks, so listening with the
   screen off needs a different kind of voice (pre-rendered audio) than this app uses.
 
-## Natural voices (computers only)
+## Natural voices (computers only, optional)
 
-The voice menu starts with six natural voices from
+The app reads with your device's own voices by default, which cost almost no
+computing power. The voice menu also offers six natural voices from
 [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0), run in the
 browser through [kokoro-js](https://www.npmjs.com/package/kokoro-js). They need a
 one-time download of about 330 MB and a browser with WebGPU (current Chrome or
-Edge). Speech is generated on your computer; your documents are never sent anywhere.
+Edge). **They are heavy:** on an M2 MacBook Air with 16 GB they held the graphics
+chip near full load and froze the mouse, so pick them only on a powerful
+computer. For a better voice without that cost on a Mac, download an Enhanced or
+Premium voice (System Settings, Accessibility, Spoken Content, System Voice,
+Manage Voices). Speech is generated on your computer; your documents are never sent anywhere.
 The next two sentences are prepared ahead, so there is no gap between sentences.
 Phones and tablets use the device's own voices, because the model is too heavy for
 them. Word highlighting with these voices is paced by word length, so it is

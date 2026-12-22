@@ -1197,6 +1197,11 @@ function openReader(id) {
   renderReadingPane(doc);
   decorateFigures(doc);
   markNotes(doc);
+  if (localStorage.getItem("ra-voice-notice")) {
+    localStorage.removeItem("ra-voice-notice");
+    // After the rest of opening, which clears any earlier notice.
+    setTimeout(() => showSpeechNotice("Your voice is now one built into this device. The natural voices can freeze the computer and make words repeat; they're still in the voice menu if you want them."), 0);
+  }
   populateChapters(doc);
   updateProgressUI();
   scrollToSentence(state.idx, false);
@@ -1208,6 +1213,7 @@ function openReader(id) {
 function closeReader() {
   stopSpeech();
   Figures.release();
+  NaturalVoices.unload();
   els["sleep-select"].value = "0";
   setSleepTimer("0");
   if (state.currentDoc) {
@@ -1339,11 +1345,26 @@ function jumpToSentence(i) {
   persistPosition();
 }
 
+// Saving rewrites the whole document (several MB for a textbook), so while
+// reading it happens at most every few seconds, and again when the app is hidden.
+let saveTimer = null;
+
+function flushPosition() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const doc = state.currentDoc;
+  if (doc && state.docs.some(d => d.id === doc.id)) dbPut(doc);
+}
+
 function persistPosition() {
   if (!state.currentDoc) return;
   state.currentDoc.position = state.idx;
-  dbPut(state.currentDoc);
+  if (!saveTimer) saveTimer = setTimeout(flushPosition, 5000);
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden" && saveTimer) flushPosition();
+});
 
 // ---------- Speech ----------
 function currentVoice() {
@@ -1581,7 +1602,6 @@ NaturalVoices.supported().then((ok) => {
   naturalAvailable = ok;
   if (!ok) return;
   populateVoices();
-  if (!NaturalVoices.downloaded() && !localStorage.getItem("ra-natural-declined")) showVoiceOffer();
 });
 
 els["settings-btn"].addEventListener("click", () => els["settings-dialog"].showModal());
@@ -1795,7 +1815,11 @@ function speakSentence(i, auto = false) {
   utter.onend = () => {
     clearTimeout(watchdog);
     clearWordHighlight();
-    if (state.isPlaying) speakSentence(i + 1, true);
+    if (!state.isPlaying) return;
+    // A broken voice can report "finished" without ever speaking. Moving on
+    // would race silently through the whole document.
+    if (!started) recoverFromSilentVoice(i, "it finished without speaking");
+    else speakSentence(i + 1, true);
   };
 
   utter.onerror = (e) => {
@@ -2011,6 +2035,8 @@ els["voice-select"].addEventListener("change", () => {
   }
   localStorage.setItem("ra-voice-pref", els["voice-select"].value);
   syncVoiceControls();
+  if (natural) showSpeechNotice("Natural voices use a lot of graphics power. If the computer freezes or words repeat, pick a voice under \"This device\".");
+  else NaturalVoices.unload();
   state.voiceFallbackTried = false;
   if (state.isPlaying) speakFrom(state.idx);
 });
@@ -2059,6 +2085,16 @@ function voiceScore(v) {
   return score;
 }
 
+// The natural voices turned out heavy enough to freeze a computer, so anyone who
+// had one selected is moved back to a device voice, once.
+if (!localStorage.getItem("ra-light-default")) {
+  if ((localStorage.getItem("ra-voice-pref") || "").startsWith("natural:") || localStorage.getItem("ra-natural-ready")) {
+    localStorage.removeItem("ra-voice-pref");
+    localStorage.setItem("ra-voice-notice", "1"); // shown when a document is next opened
+  }
+  localStorage.setItem("ra-light-default", "1");
+}
+
 function populateVoices() {
   state.voices = speechSynthesis.getVoices();
   const select = els["voice-select"];
@@ -2077,10 +2113,6 @@ function populateVoices() {
     select.appendChild(group);
   }
 
-  if (naturalAvailable) {
-    addGroup("Natural voices", NaturalVoices.VOICES.map(v => [`natural:${v.id}`, `${v.name}, ${v.desc}`]));
-  }
-
   const englishVoices = state.voices.filter(v => v.lang.startsWith("en"));
   const pool = englishVoices.length ? englishVoices : state.voices;
   const ranked = pool
@@ -2092,11 +2124,13 @@ function populateVoices() {
   const picked = ranked.find(s => s.v.voiceURI === savedVoice);
   if (picked && !shown.includes(picked)) shown.push(picked);
   addGroup("This device", shown.map(({ v }) => [v.voiceURI, voiceLabel(v)]));
+  if (naturalAvailable) {
+    addGroup("Natural voices (heavy on your computer)", NaturalVoices.VOICES.map(v => [`natural:${v.id}`, `${v.name}, ${v.desc}`]));
+  }
 
+  // A natural voice is only ever used when picked by hand.
   const has = value => [...select.options].some(o => o.value === value);
-  const firstNatural = `natural:${NaturalVoices.VOICES[0].id}`;
   if (savedVoice && has(savedVoice)) select.value = savedVoice;
-  else if (naturalAvailable && NaturalVoices.downloaded()) select.value = firstNatural;
   else if (shown.length) select.value = shown[0].v.voiceURI;
   syncVoiceControls();
 }

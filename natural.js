@@ -20,6 +20,7 @@ window.NaturalVoices = (() => {
   const audio = new Audio();
   let worker = null;
   let ready = null;
+  let loading = false; // still downloading or starting up
   let progressListener = null;
   let jobs = [];
   let busy = null;
@@ -41,12 +42,14 @@ window.NaturalVoices = (() => {
   function load(onProgress) {
     if (onProgress) progressListener = onProgress;
     if (ready) return ready;
+    loading = true;
     ready = new Promise((resolve, reject) => {
       const files = {};
       const fail = (err) => {
         if (worker) worker.terminate();
         worker = null;
         ready = null;
+        loading = false;
         const waiting = busy ? [busy, ...jobs] : jobs;
         busy = null;
         jobs = [];
@@ -61,6 +64,7 @@ window.NaturalVoices = (() => {
           const sum = Object.values(files).reduce((a, f) => ({ loaded: a.loaded + f.loaded, total: a.total + f.total }), { loaded: 0, total: 0 });
           if (progressListener) progressListener(sum.loaded, sum.total);
         } else if (data.type === "ready") {
+          loading = false;
           try { localStorage.setItem(READY_KEY, "1"); } catch { /* private window */ }
           resolve();
         } else if (busy && data.id === busy.id) {
@@ -149,6 +153,19 @@ window.NaturalVoices = (() => {
     jobs = [];
   }
 
+  // Shuts the voice engine down, giving back the graphics memory it holds.
+  function unload() {
+    stop();
+    if (loading) return; // a download in progress is left to finish
+    if (worker) worker.terminate();
+    worker = null;
+    ready = null;
+    busy = null;
+    cache.forEach((entry) => { if (entry.url) URL.revokeObjectURL(entry.url); });
+    cache.clear();
+    audio.removeAttribute("src");
+  }
+
   function speak({ text, voice, rate, pause }, { onstart, onprogress, onend, onerror }) {
     const token = ++playToken;
     clearTimeout(endTimer);
@@ -177,5 +194,5 @@ window.NaturalVoices = (() => {
     texts.forEach((text) => synth(text, voice, rate, false).catch(() => {}));
   }
 
-  return { VOICES, supported, downloaded, load, speak, prefetch, stop };
+  return { VOICES, supported, downloaded, load, speak, prefetch, stop, unload };
 })();
