@@ -135,7 +135,7 @@ const els = {};
   "reader-title", "reading-pane", "progress-text", "reader-progress-fill",
   "play-btn", "stop-btn", "prev-btn", "next-btn", "rate-slider", "rate-value",
   "pitch-slider", "pitch-value", "voice-select", "theme-toggle", "theme-toggle-2",
-  "font-inc", "font-dec", "skip-parens", "skip-extras",
+  "font-inc", "font-dec", "skip-parens", "skip-extras", "skip-cites",
   "url-form", "url-input", "url-status",
   "folders-bar", "folder-back-btn", "library-title",
   "chapter-bar", "chapter-select", "chapter-prev", "chapter-next", "chapter-only", "speech-notice",
@@ -201,7 +201,7 @@ function splitSentences(text) {
     // Whole-word and case-sensitive: otherwise "St." matches the end of "last."
     // and "p." the end of "step.", gluing separate sentences together.
     const re = new RegExp("\\b" + escaped, "g");
-    masked = masked.replace(re, m => m.slice(0, -1) + SENTENCE_SPLIT_PLACEHOLDER);
+    masked = masked.replace(re, m => m.replace(/\./g, SENTENCE_SPLIT_PLACEHOLDER));
   });
 
   const matches = masked.match(/[^.!?]+[.!?]+(\s+|$)|[^.!?]+$/g);
@@ -404,7 +404,13 @@ function buildSentences(lines, bodySize, totalPages) {
     // (Headings found by layout in single-font documents are exempt too: a section
     // name that also appears in the table of contents is not a running header.)
     const exempt = isBigChapterHeading || line.hint === "heading";
-    if (!exempt && isBoilerplateLine(line.text, repeatCount, totalPages)) {
+    // A short line carrying a sentence on ("figure 3.4).") can look like a
+    // repeating footer once its digits are masked; its position says otherwise.
+    const above = bodyBuffer[bodyBuffer.length - 1];
+    const carriesOn = !!above && above.page === line.page && above.y - line.y > 0 &&
+      above.y - line.y <= line.fontSize * 1.6 && !/[.!?:]$/.test(above.text) && Cleanup.TAIL_LINE_RE.test(line.text);
+
+    if (!exempt && isBoilerplateLine(line.text, carriesOn ? 0 : repeatCount, totalPages)) {
       flushBody();
       sentences.push({ text: line.text, page: line.page, type: "boilerplate" });
       return;
@@ -425,11 +431,16 @@ function buildSentences(lines, bodySize, totalPages) {
     lastLine = line;
     const sizeRatio = line.fontSize / (bodySize || 1);
     const gap = prevLine ? prevLine.y - line.y : -1;
-    const isCaptionStart = CAPTION_START_RE.test(line.text);
+    // A lower-case "figure 4.4." is a sentence carrying on, not a caption.
+    const isCaptionStart = CAPTION_START_RE.test(line.text) && !/^\p{Ll}/u.test(line.text) &&
+      !Cleanup.MENTION_RE.test(line.text); // "Figure 4.3a shows..."
     const continuesCaption =
       captionLines > 0 && captionLines < 6 && !heading && gap > 0 &&
       gap <= line.fontSize * 1.45 && sizeRatio <= 1.02;
-    const isFigureFragment =
+    // "26, 18)." finishing a citation that began on the line above is text too.
+    const closesCitation = Cleanup.CLOSER_RE.test(line.text) && bodyBuffer.length > 0 &&
+      Cleanup.isOpen(bodyBuffer[bodyBuffer.length - 1].text);
+    const isFigureFragment = !closesCitation && !carriesOn &&
       !heading && (sizeRatio < 0.88 || (NUMERIC_FRAGMENT_RE.test(line.text) && line.text.length <= 24));
 
     if (isCaptionStart || continuesCaption || isFigureFragment) {
@@ -482,7 +493,7 @@ function buildSentences(lines, bodySize, totalPages) {
   });
 
   flushBody();
-  return markReferenceSections(markStudyAids(sentences));
+  return markStudyAids(sentences);
 }
 
 // ---------- Single-font documents ----------
@@ -575,14 +586,22 @@ function markStudyAids(sentences) {
 // Everything from a "References"/"Bibliography" heading until the next real
 // section (appendix, acknowledgments, a new chapter...) is typed "references",
 // so playback can skip it. Safe to run repeatedly (also used on older saved docs).
-const REF_HEADING_RE = /^(?:(?:\d+|[ivx]+)[.)]?\s+)?(?:references?(?:\s+cited)?|reference\s+list|bibliography|works\s+cited|literature\s+cited)\s*:?$/i;
+const REF_HEADING_RE = /^(?:(?:\d+|[ivx]+)[.)]?\s+)?(?:references?(?:\s+cited)?|reference\s+list|bibliography|works\s+cited|literature\s+cited|(?:recommended|suggested|selected|additional|further)\s+readings?)\s*:?$/i;
+// Signs of a reference entry: "12. Name", a year, "41:313-338", "Smith, AB,".
+const REF_ENTRY_RE = /^\d{1,3}\.\s+\p{Lu}|\b(?:19|20)\d{2}\b|\d+\s*:\s*\d+\s*[-–]\s*\d+|^\p{Lu}[\p{L}'’\-]+,?\s\p{Lu}{1,3}[,.]/u;
 const REF_END_RE = /^(?:(?:\d+|[ivx]+|[a-z])[.)]?\s+)?(?:appendix|appendices|supplement|supplementary|acknowledg|about\s+the\s+authors?|author\s+(?:contributions|information)|index|glossary|notes?)\b/i;
 
-function markReferenceSections(sentences) {
+function markReferenceSections(sentences, chapters = []) {
+  // A reference list never runs past the start of the next chapter.
+  const chapterStarts = new Set(chapters.filter(c => c.kind === "chapter").map(c => c.sentenceIndex));
+  // Books often set the "References" title like a page header, so when it isn't
+  // marked as a heading, what follows has to look like a reference list.
+  const followedByEntries = i => sentences.slice(i + 1, i + 15).filter(s => REF_ENTRY_RE.test(s.text)).length >= 3;
   let inRefs = false;
-  sentences.forEach(s => {
+  sentences.forEach((s, i) => {
     const isHeading = s.type === "heading";
-    if ((isHeading || s.type === "references") && REF_HEADING_RE.test(s.text.trim())) {
+    if (chapterStarts.has(i)) inRefs = false;
+    if (REF_HEADING_RE.test(s.text.trim()) && (isHeading || s.type === "references" || followedByEntries(i))) {
       inRefs = true;
       s.type = "references";
     } else if (inRefs) {
@@ -616,13 +635,15 @@ async function extractPdf(file) {
   // Almost no size/bold variation means headings have to be found from layout.
   const flat = allLines.filter(l => isHeadingLine(l, bodySize)).length <= Math.max(3, pdf.numPages * 0.08);
   if (flat) annotateFlatLines(allLines);
-  const sentences = buildSentences(allLines, bodySize, pdf.numPages);
-  if (flat) markFrontMatter(sentences);
+  const built = buildSentences(allLines, bodySize, pdf.numPages);
+  if (flat) markFrontMatter(built);
+  const { sentences } = Cleanup.joinSplitSentences(built);
   const outline = await getPdfOutline(pdf);
   const chapters = buildChapters(sentences, outline);
+  markReferenceSections(sentences, chapters);
+  const figures = await Figures.addDrawn(pdf, Figures.tidy(found, allLines), sentences);
 
   const totalPages = pdf.numPages;
-  const figures = Figures.tidy(found, sentences, allLines);
   pdf.destroy();
   return { sentences, totalPages, chapters, figures };
 }
@@ -647,9 +668,15 @@ async function getPdfOutline(pdf) {
       return (await pdf.getPageIndex(ref)) + 1;
     }
 
-    // If there are only a couple of top-level entries (e.g. one book-title
-    // entry with the real chapters nested inside), include one level down.
-    const items = outline.length < 3 ? outline.flatMap(o => [o, ...(o.items || [])]) : outline;
+    // Textbooks often file chapters under "Part I", "Part II"...: list the
+    // chapters themselves. If there are only a couple of top-level entries (one
+    // book-title entry with everything inside), include one level down.
+    const chapterRe = /^\s*(?:chapter|ch\.)\s*\d+/i;
+    const holdsChapters = o => (o.items || []).some(c => chapterRe.test(c.title || "") || holdsChapters(c)) ||
+      (/^\s*part\b/i.test(o.title || "") && (o.items || []).length > 0);
+    const expand = list => list.flatMap(o => holdsChapters(o) ? expand(o.items) : [o]);
+    let items = expand(outline);
+    if (items.length < 3) items = items.flatMap(o => [o, ...(o.items || [])]);
     const result = [];
     for (const item of items) {
       const title = (item.title || "").replace(/\s+/g, " ").trim();
@@ -745,6 +772,7 @@ async function saveAndOpenDoc(title, sentences, totalPages, chapters, open = tru
     folderId: state.currentFolderId,
     figures: figures || [],
     notes: [],
+    cleanup: CLEANUP_VERSION,
   };
   if (file) {
     // Keeping the file is what makes pictures possible, but never worth losing
@@ -1178,10 +1206,59 @@ function renderLibrary() {
   });
 }
 
+// ---------- Saved documents ----------
+// Documents added before the current text cleanup are brought up to date the
+// first time they're opened: split sentences joined, chapters re-read. The
+// reading position and notes move with their sentences.
+const CLEANUP_VERSION = 1;
+const upgrades = new Map(); // id -> promise, so one document is never done twice
+
+async function upgradeDoc(doc) {
+  const isPdf = doc.totalPages > 1;
+  const { sentences, map } = isPdf
+    ? Cleanup.joinSplitSentences(doc.sentences)
+    : { sentences: doc.sentences, map: doc.sentences.map((s, i) => i) };
+
+  let chapters = (doc.chapters || []).map(c => ({ ...c, sentenceIndex: map[c.sentenceIndex] ?? 0 }));
+  if (doc.hasFile) {
+    try {
+      const file = await dbGetFile(doc.id);
+      const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      const outline = await getPdfOutline(pdf);
+      if (outline.length >= 2) chapters = buildChapters(sentences, outline);
+      if (doc.figures) doc.figures = await Figures.addDrawn(pdf, doc.figures, sentences);
+      pdf.destroy();
+    } catch (err) { console.warn("Couldn't re-read the chapters:", err); }
+  }
+
+  const notes = [];
+  (doc.notes || []).forEach(note => {
+    const index = map[note.index] ?? 0;
+    const same = notes.find(n => n.index === index);
+    if (same) same.text += `\n${note.text}`; // two halves of one sentence had a note each
+    else notes.push({ ...note, index });
+  });
+
+  doc.position = map[doc.position || 0] ?? 0;
+  doc.sentences = sentences;
+  doc.chapters = chapters;
+  doc.notes = notes;
+  doc.cleanup = CLEANUP_VERSION;
+  await dbPut(doc);
+}
+
 // ---------- Reader ----------
 function openReader(id) {
   const doc = state.docs.find(d => d.id === id);
   if (!doc) return;
+  if (doc.cleanup !== CLEANUP_VERSION) {
+    if (!upgrades.has(id)) {
+      upgrades.set(id, upgradeDoc(doc)
+        .catch(err => { console.warn("Couldn't update this document:", err); doc.cleanup = CLEANUP_VERSION; })
+        .then(() => { upgrades.delete(id); openReader(id); }));
+    }
+    return;
+  }
   stopSpeech();
   if (!state.voices.length) populateVoices(); // some phones load voices late
   state.currentDoc = doc;
@@ -1189,8 +1266,9 @@ function openReader(id) {
   doc.lastOpenedAt = Date.now();
   // Documents saved before chapter detection existed get chapters derived
   // from their headings on first open.
-  markReferenceSections(markStudyAids(doc.sentences));
+  markStudyAids(doc.sentences);
   if (!doc.chapters) doc.chapters = deriveChaptersFromHeadings(doc.sentences);
+  markReferenceSections(doc.sentences, doc.chapters);
   dbPut(doc);
 
   els["reader-title"].textContent = doc.title;
@@ -1494,6 +1572,8 @@ function spokenTextFor(i) {
   const chapter = state.chapterStarts.get(i);
   let spoken = sentence.text;
   if (els["skip-parens"].checked) spoken = stripCitationsAndAsides(spoken);
+  else if (els["skip-cites"].checked) spoken = Cleanup.stripCitations(spoken);
+  spoken = Cleanup.healHyphens(spoken);
   if (els["skip-refs"].checked) spoken = stripWebLinks(spoken);
   spoken = applyPronunciations(spoken);
   if (sentence.type === "heading" && spoken) spoken = `Heading: ${spoken}`;
@@ -1501,6 +1581,14 @@ function spokenTextFor(i) {
   if (chapter && chapter.kind === "chapter" && sentence.type !== "heading" && spoken) {
     spoken = `Chapter: ${chapter.title}. ${spoken}`;
   }
+  // The title under "CHAPTER 3" often doubles as the page header, which gets
+  // skipped, so take the full title from the chapter list.
+  const next = state.currentDoc.sentences[i + 1];
+  if (chapter && /^chapter\s+\d+$/i.test(sentence.text) && next && isSkippedSentence(next)) {
+    spoken = `${chapter.title}.`;
+  }
+  const figure = Describe.spokenAfter(i);
+  if (figure) spoken = `${spoken} ${applyPronunciations(figure)}`.trim();
   return spoken;
 }
 
@@ -1534,7 +1622,7 @@ function ownVoiceId() {
 
 // Anything that changes what would be read; audio made before such a change is stale.
 function ownVoiceKey() {
-  return [state.currentDoc.id, els["voice-select"].value, els["skip-parens"].checked, els["skip-refs"].checked,
+  return [state.currentDoc.id, els["voice-select"].value, els["skip-parens"].checked, els["skip-cites"].checked, els["skip-refs"].checked, Describe.version(),
     els["skip-extras"].checked, els["chapter-only"].checked, sleep.chapter, localStorage.getItem("ra-pron")].join("|");
 }
 
@@ -2182,6 +2270,11 @@ els["skip-parens"].addEventListener("change", () => {
   if (state.isPlaying) speakFrom(state.idx);
 });
 
+els["skip-cites"].addEventListener("change", () => {
+  localStorage.setItem("ra-skip-cites", els["skip-cites"].checked ? "1" : "0");
+  if (state.isPlaying) speakFrom(state.idx);
+});
+
 els["skip-refs"].addEventListener("change", () => {
   localStorage.setItem("ra-skip-refs", els["skip-refs"].checked ? "1" : "0");
   updateSkipVisualState();
@@ -2393,6 +2486,7 @@ async function init() {
     els["pitch-value"].textContent = parseFloat(savedPitch).toFixed(1);
   }
   els["skip-parens"].checked = localStorage.getItem("ra-skip-parens") === "1";
+  els["skip-cites"].checked = localStorage.getItem("ra-skip-cites") !== "0"; // on unless turned off
   els["chapter-only"].checked = localStorage.getItem("ra-chapter-only") === "1";
   const savedSkipRefs = localStorage.getItem("ra-skip-refs");
   els["skip-refs"].checked = savedSkipRefs === null ? true : savedSkipRefs === "1";

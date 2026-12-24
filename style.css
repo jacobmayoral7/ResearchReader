@@ -365,6 +365,7 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent);
 .setting small { display: block; margin-top: 2px; font-size: 0.78rem; color: var(--muted); line-height: 1.4; }
 .setting.disabled { opacity: 0.45; }
 
+.sheet a { color: var(--accent); }
 .pron-help { margin: 0 0 14px; font-size: 0.85rem; line-height: 1.5; color: var(--muted); }
 .pron-form { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
 .pron-form input {
@@ -393,8 +394,11 @@ input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent);
   overflow: hidden;
 }
 .fig-frame img { display: block; width: 100%; height: auto; }
-.fig-frame.whole-page { width: min(100%, 360px); aspect-ratio: 612 / 792; }
-.fig-frame.whole-page:has(img) { aspect-ratio: auto; }
+.fig-ai { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 18px; margin-top: 6px; font-family: var(--ui); font-size: 0.8rem; line-height: 1.55; white-space: normal; }
+.fig-ai p { flex-basis: 100%; margin: 4px 0; }
+.fig-ai .fig-text { padding: 2px 0 2px 14px; border-left: 2px solid var(--accent); font-family: var(--serif); font-size: 0.95rem; text-align: left; }
+.fig-ai .fig-error { color: var(--muted); text-align: center; }
+.fig-ai button:disabled { opacity: 0.55; cursor: default; }
 .reading-pane.skip-extras-active .figure-caption,
 .reading-pane .figure-caption { display: block; margin-bottom: 20px; opacity: 1; text-align: center; font-family: var(--ui); font-size: 0.7em; }
 .reading-pane .page-marker button { border: 0; background: none; padding: 2px 0; font: inherit; color: inherit; }

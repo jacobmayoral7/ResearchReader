@@ -62,13 +62,12 @@ function decorateFigures(doc) {
       const [x0, y0, x1, y1] = figure.rect;
       frame.style.aspectRatio = `${x1 - x0} / ${y1 - y0}`;
       frame.style.width = `min(100%, ${Math.round((x1 - x0) * 1.6)}px)`;
-    } else if (!figure.url) {
-      frame.classList.add("whole-page");
     }
     frame.addEventListener("click", () => openViewer(doc, figure));
     box.appendChild(frame);
     box.figure = figure;
     placeFigure(doc, pane, box, onPage, lastPlaced);
+    Describe.attach(doc, box);
     if (figure.url) frame.appendChild(webImage(figure));
     else observer.observe(box);
   });
@@ -93,6 +92,9 @@ function placeFigure(doc, pane, box, onPage, lastPlaced) {
     }
     if (index === null && own.length) index = own[own.length - 1];
   }
+  // Where the figure falls in the reading, for its spoken description.
+  const later = doc.sentences.findIndex(s => s.page > page);
+  box.figure.anchor = index ?? own[0] ?? (later >= 0 ? later : doc.sentences.length - 1);
 
   if (url && box.figure.caption && index !== null) {
     // On web pages the picture goes above its own caption.

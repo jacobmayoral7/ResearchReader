@@ -6,13 +6,21 @@ window.Figures = (() => {
   const CAPTION_RE = /^(?:figure|fig\.?)\s*\d+/i;
 
   // ---------- Finding images ----------
-  async function findOnPage(page, pageNum) {
+  async function paintedRects(page) {
     const OPS = pdfjsLib.OPS;
     const { fnArray, argsArray } = await page.getOperatorList();
     const paint = new Set([OPS.paintImageXObject, OPS.paintInlineImageXObject, OPS.paintImageXObjectRepeat, OPS.paintJpegXObject].filter(Boolean));
     let ctm = [1, 0, 0, 1, 0, 0];
     const stack = [];
-    const rects = [];
+    const images = [];
+    const shapes = [];
+    const clipOnly = new Set([OPS.clip, OPS.eoClip, OPS.endPath]);
+    const box = corners => {
+      const points = corners.map(p => pdfjsLib.Util.applyTransform(p, ctm));
+      const xs = points.map(c => c[0]);
+      const ys = points.map(c => c[1]);
+      return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+    };
 
     for (let k = 0; k < fnArray.length; k++) {
       const fn = fnArray[k];
@@ -24,28 +32,87 @@ window.Figures = (() => {
         stack.push(ctm);
         if (args && args[0]) ctm = pdfjsLib.Util.transform(ctm, args[0]);
       } else if (fn === OPS.paintFormXObjectEnd) ctm = stack.pop() || ctm;
-      else if (paint.has(fn)) {
-        // An image fills the unit square under the current transform.
-        const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(p => pdfjsLib.Util.applyTransform(p, ctm));
-        const xs = corners.map(c => c[0]);
-        const ys = corners.map(c => c[1]);
-        rects.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+      // An image fills the unit square under the current transform.
+      else if (paint.has(fn)) images.push(box([[0, 0], [1, 0], [0, 1], [1, 1]]));
+      else if (fn === OPS.constructPath && args[2] && !clipOnly.has(fnArray[k + 1])) {
+        const [minX, maxX, minY, maxY] = args[2];
+        shapes.push(box([[minX, minY], [maxX, minY], [minX, maxY], [maxX, maxY]]));
       }
     }
+    return { images, shapes };
+  }
 
+  const rounded = r => r.map(v => Math.round(v * 10) / 10);
+
+  async function findOnPage(page, pageNum) {
+    const { images } = await paintedRects(page);
     const [x0, y0, x1, y1] = page.view;
     const pageArea = (x1 - x0) * (y1 - y0);
-    return mergeTouching(rects)
+    return mergeTouching(images)
       .map(r => [Math.max(r[0], x0), Math.max(r[1], y0), Math.min(r[2], x1), Math.min(r[3], y1)])
       .filter(r => r[2] - r[0] >= 80 && r[3] - r[1] >= 60)
       // A picture covering the whole page is a scan or a background, not a figure.
       .filter(r => (r[2] - r[0]) * (r[3] - r[1]) < pageArea * 0.85)
-      .map(r => ({ page: pageNum, rect: r.map(v => Math.round(v * 10) / 10) }));
+      .map(r => ({ page: pageNum, rect: rounded(r) }));
+  }
+
+  // ---------- Figures findOnPage misses ----------
+  // Charts drawn with lines and shapes, and short strips. Only looked for on a
+  // page with a real caption; returns nothing rather than the whole page.
+  const isCaption = text => CAPTION_RE.test(text) && /^F/.test(text) && !Cleanup.MENTION_RE.test(text);
+
+  async function findDrawn(page, pageNum) {
+    const lines = groupItemsIntoLines((await page.getTextContent()).items);
+    const captions = lines.filter(l => isCaption(l.text));
+    if (!captions.length || captions.length > 3) return null; // none, or a credits list
+    const caption = captions[0];
+
+    const { images, shapes } = await paintedRects(page);
+    const [x0, y0, x1, y1] = page.view;
+    const pageArea = (x1 - x0) * (y1 - y0);
+    const parts = images.concat(shapes).filter(r => (r[2] - r[0]) * (r[3] - r[1]) < pageArea * 0.6);
+    const within = (r, outer) => r[0] >= outer[0] - 1 && r[1] >= outer[1] - 1 && r[2] <= outer[2] + 1 && r[3] <= outer[3] + 1;
+    const gap = r => Math.max(0, r[1] - caption.y, caption.y - r[3]);
+    const best = mergeTouching(parts, 12, 1500)
+      .filter(r => {
+        const width = r[2] - r[0], height = r[3] - r[1];
+        if (width < 120 || height < 30 || width * height > pageArea * 0.85) return false;
+        return images.some(i => within(i, r)) || (height >= 60 && shapes.filter(s => within(s, r)).length >= 8);
+      })
+      .sort((a, b) => gap(a) - gap(b))[0];
+    if (!best || gap(best) > 250) return null;
+
+    // Take in axis labels and other short bits of text around the drawing.
+    let [left, bottom, right, top] = best;
+    lines.forEach(l => {
+      if (l === caption || l.text.length > 30) return;
+      if (l.x < best[0] - 40 || l.x > best[2] + 20 || l.y < best[1] - 22 || l.y > best[3] + 14) return;
+      left = Math.min(left, l.x);
+      bottom = Math.min(bottom, l.y - 3);
+      top = Math.max(top, l.y + l.fontSize);
+    });
+    const rect = [Math.max(x0, left - 6), Math.max(y0, bottom - 4), Math.min(x1, right + 6), Math.min(y1, top + 4)];
+    const figure = { page: pageNum, rect: rounded(rect) };
+    figure.after = textAbove(figure, lines);
+    return figure;
+  }
+
+  async function addDrawn(pdf, figures, sentences) {
+    const kept = figures.filter(f => f.rect || f.url); // drops old whole-page stand-ins
+    const have = new Set(kept.map(f => f.page));
+    const pages = new Set(sentences.filter(s => s.type === "caption" && isCaption(s.text) && !have.has(s.page)).map(s => s.page));
+    for (const n of pages) {
+      try {
+        const drawn = await findDrawn(await pdf.getPage(n), n);
+        if (drawn) kept.push(drawn);
+      } catch (err) { console.warn("Couldn't look for a figure:", err); }
+    }
+    return kept.sort((a, b) => a.page - b.page || (b.rect ? b.rect[3] : 0) - (a.rect ? a.rect[3] : 0));
   }
 
   // Some PDFs slice one picture into strips; join rectangles that touch.
-  function mergeTouching(rects, gap = 4) {
-    const out = rects.map(r => r.slice()).slice(0, 400);
+  function mergeTouching(rects, gap = 4, limit = 400) {
+    const out = rects.map(r => r.slice()).slice(0, limit);
     let merged = true;
     while (merged) {
       merged = false;
@@ -63,20 +130,12 @@ window.Figures = (() => {
     return out;
   }
 
-  // Drop logos and watermarks (the same spot on many pages), and add a whole-page
-  // entry where a "Figure N" caption has no picture (a chart drawn as shapes).
-  function tidy(found, sentences, lines) {
+  // Drop logos and watermarks (the same spot on many pages).
+  function tidy(found, lines) {
     const seen = new Map();
     const key = f => f.rect.map(Math.round).join(",");
     found.forEach(f => seen.set(key(f), (seen.get(key(f)) || 0) + 1));
     const figures = found.filter(f => seen.get(key(f)) <= 4);
-    const pages = new Set(figures.map(f => f.page));
-    sentences.forEach(s => {
-      if (s.type === "caption" && CAPTION_RE.test(s.text) && !pages.has(s.page)) {
-        pages.add(s.page);
-        figures.push({ page: s.page, rect: null });
-      }
-    });
     figures.sort((a, b) => a.page - b.page || (b.rect ? b.rect[3] : 0) - (a.rect ? a.rect[3] : 0));
     // Running headers repeat from page to page and aren't part of the text, so a
     // picture directly under one belongs at the top of its page.
@@ -92,14 +151,10 @@ window.Figures = (() => {
   // has two), which is where the picture belongs in the reading flow.
   function textAbove(figure, lines) {
     const onPage = lines.filter(l => l.page === figure.page);
-    let line;
-    if (!figure.rect) line = onPage.find(l => CAPTION_RE.test(l.text));
-    else {
-      const [x0, , x1, y1] = figure.rect;
-      const above = onPage.filter(l => l.y >= y1 - 2);
-      const column = above.filter(l => l.x >= x0 - 40 && l.x <= x1);
-      line = (column.length ? column : above).sort((a, b) => a.y - b.y)[0];
-    }
+    const [x0, , x1, y1] = figure.rect;
+    const above = onPage.filter(l => l.y >= y1 - 2);
+    const column = above.filter(l => l.x >= x0 - 40 && l.x <= x1);
+    const line = (column.length ? column : above).sort((a, b) => a.y - b.y)[0];
     return line ? line.text.slice(-30) : null; // null: top of the page
   }
 
@@ -158,5 +213,5 @@ window.Figures = (() => {
     open = { id: null, pdf: null };
   }
 
-  return { CAPTION_RE, findOnPage, tidy, render, release, setObserver: o => { observer = o; } };
+  return { CAPTION_RE, findOnPage, tidy, addDrawn, render, release, setObserver: o => { observer = o; } };
 })();

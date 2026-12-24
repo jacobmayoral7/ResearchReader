@@ -139,7 +139,11 @@
     </form>
 
     <label class="setting">
-      <span><b>Skip citations and parentheses</b><small>Such as (Smith et al., 2020) or (r = .05)</small></span>
+      <span><b>Skip citations</b><small>Such as (35, 14) or (Smith et al., 2020)</small></span>
+      <input type="checkbox" id="skip-cites" />
+    </label>
+    <label class="setting">
+      <span><b>Skip everything in parentheses</b><small>Also asides such as (r = .05) or (see figure 2)</small></span>
       <input type="checkbox" id="skip-parens" />
     </label>
     <label class="setting">
@@ -147,7 +151,7 @@
       <input type="checkbox" id="skip-extras" />
     </label>
     <label class="setting">
-      <span><b>Skip references and web links</b><small>The bibliography at the end, URLs and DOIs</small></span>
+      <span><b>Skip references and web links</b><small>Reference lists, recommended readings, URLs and DOIs</small></span>
       <input type="checkbox" id="skip-refs" />
     </label>
     <label class="setting">
@@ -172,6 +176,18 @@
       <input type="range" id="pitch-slider" min="0" max="2" step="0.1" value="1" />
     </label>
     <div class="setting">
+      <span><b>Figure descriptions</b><small>AI tells you what a picture or chart shows</small></span>
+      <button id="ai-key-btn" class="btn" type="button">Add key</button>
+    </div>
+    <label class="setting">
+      <span><b>Read descriptions aloud</b><small>When listening reaches a described figure</small></span>
+      <input type="checkbox" id="ai-read" />
+    </label>
+    <div class="setting" id="ai-chapter">
+      <span><b>This chapter's figures</b><small id="ai-chapter-note"></small></span>
+      <button id="ai-chapter-btn" class="btn" type="button">Describe all</button>
+    </div>
+    <div class="setting">
       <span><b>Pronunciations</b><small>Fix how a word is said, or skip it</small></span>
       <button id="pron-btn" class="btn" type="button">Edit words</button>
     </div>
@@ -189,6 +205,20 @@
       <button class="btn primary" type="submit">Add word</button>
     </form>
     <ul id="pron-list" class="pron-list"></ul>
+  </dialog>
+
+  <dialog id="key-dialog" class="sheet">
+    <form method="dialog" class="sheet-head">
+      <h3>Figure descriptions</h3>
+      <button class="text-btn">Close</button>
+    </form>
+    <p class="pron-help">Claude looks at a figure and tells you what it shows. It runs on your own Anthropic account: create an API key at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>, add some credit and set a spending limit. Each figure costs about 1 to 2 cents.</p>
+    <p class="pron-help">The key is stored only in this browser. A figure, its caption and the text beside it are sent to Anthropic only when you ask for a description.</p>
+    <form id="key-form" class="pron-form">
+      <input id="key-input" type="password" placeholder="Paste your API key" autocomplete="off" />
+      <button class="btn primary" type="submit">Save key</button>
+    </form>
+    <button id="key-remove" class="text-btn" type="button">Remove saved key</button>
   </dialog>
 
   <dialog id="note-dialog" class="sheet">
@@ -231,6 +261,8 @@
   <script src="natural.js"></script>
   <script src="phone-voices.js"></script>
   <script src="figures.js"></script>
+  <script src="cleanup.js"></script>
+  <script src="describe.js"></script>
   <script src="app.js"></script>
   <script src="extras.js"></script>
 </body>

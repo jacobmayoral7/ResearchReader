@@ -10,8 +10,11 @@ A tiny personal website for reading PDFs (papers, book chapters, class readings)
   and announces them ("Heading: Methods") when read aloud.
 - Optional toggle to skip the title/author block and boilerplate (running headers/
   footers, copyright lines, DOIs, journal/volume info) — on by default.
-- Optional toggle to skip citations and parenthetical asides (e.g. "(Smith et al.,
-  2020)", "[12]", or inline stats like "(r = .45, p < .001)") when read aloud.
+- **Skips citations** such as "(35, 14)", "[12]" or "(Smith et al., 2020)" while keeping
+  parentheses that matter, such as "(r = .45)" or "(8-12)". On by default. A second
+  toggle skips everything in parentheses.
+- **Reads straight through page turns**: a sentence split by a page number, running
+  header or figure is joined back together.
 - Click any sentence to jump there; current sentence is highlighted and auto-scrolled.
 - Your documents and reading position are saved in the browser (IndexedDB), so you can
   close the tab and pick up where you left off.
@@ -21,6 +24,12 @@ A tiny personal website for reading PDFs (papers, book chapters, class readings)
   page, which covers tables and charts that aren't stored as pictures. The PDF is
   kept in your browser for this. Documents added earlier offer **Add the PDF
   again**, which keeps your place and notes.
+- **Figure descriptions (optional, AI)**: under any figure, **Describe this figure**
+  has Claude say what it shows, and the description is read when listening reaches
+  it. Settings can describe a whole chapter's figures at once. This uses your own
+  [Anthropic API key](https://platform.claude.com/settings/keys) (about 1 to 2 cents
+  a figure), stored only in your browser. The figure, its caption and nearby text are
+  sent to Anthropic only when you ask.
 - **Notes**: press the bookmark button (or `N`, or double-click a sentence) to mark
   what matters, with or without a comment. **Notes** lists them all, jumps back to
   each one, and copies or saves them as a text file. Notes stay on the device
@@ -64,9 +73,10 @@ A tiny personal website for reading PDFs (papers, book chapters, class readings)
   (cover, contents, preface) before Chapter 1, and treats end-of-chapter **Key Terms,
   Study Questions and answer keys** as skippable boilerplate. Tested on a 525-page,
   22-chapter textbook. Re-upload older documents to get this.
-- **Skips the References/Bibliography section** (everything after a "References"
-  heading until the next appendix or chapter), and doesn't read web links or DOIs
-  aloud — one toggle, on by default. Documents saved earlier pick this up when opened.
+- **Skips reference lists**, including a chapter's "Recommended Readings" and the
+  "References" section at the back, and doesn't read web links or DOIs aloud: one
+  toggle, on by default. Documents saved earlier pick up this, citation skipping,
+  joined sentences and the chapter list when next opened.
 - **Word-by-word highlighting** of what's being spoken (where the voice reports word
   positions; Chrome's online "Google" voices don't).
 - **Skip ±15 seconds** (↺ 15 / 15 ↻, or Shift+←/→), estimated from your speed setting.
