@@ -67,7 +67,6 @@ function decorateFigures(doc) {
     box.appendChild(frame);
     box.figure = figure;
     placeFigure(doc, pane, box, onPage, lastPlaced);
-    Describe.attach(doc, box);
     if (figure.url) frame.appendChild(webImage(figure));
     else observer.observe(box);
   });
@@ -92,10 +91,6 @@ function placeFigure(doc, pane, box, onPage, lastPlaced) {
     }
     if (index === null && own.length) index = own[own.length - 1];
   }
-  // Where the figure falls in the reading, for its spoken description.
-  const later = doc.sentences.findIndex(s => s.page > page);
-  box.figure.anchor = index ?? own[0] ?? (later >= 0 ? later : doc.sentences.length - 1);
-
   if (url && box.figure.caption && index !== null) {
     // On web pages the picture goes above its own caption.
     pane.insertBefore(box, document.getElementById(`sent-${index}`));

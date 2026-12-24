@@ -61,8 +61,10 @@ window.Figures = (() => {
   // page with a real caption; returns nothing rather than the whole page.
   const isCaption = text => CAPTION_RE.test(text) && /^F/.test(text) && !Cleanup.MENTION_RE.test(text);
 
+  const pageLines = async (page, pageNum) => groupItemsIntoLines((await page.getTextContent()).items, pageNum);
+
   async function findDrawn(page, pageNum) {
-    const lines = groupItemsIntoLines((await page.getTextContent()).items);
+    const lines = await pageLines(page, pageNum);
     const captions = lines.filter(l => isCaption(l.text));
     if (!captions.length || captions.length > 3) return null; // none, or a credits list
     const caption = captions[0];
@@ -100,8 +102,12 @@ window.Figures = (() => {
   async function addDrawn(pdf, figures, sentences) {
     const kept = figures.filter(f => f.rect || f.url); // drops old whole-page stand-ins
     const have = new Set(kept.map(f => f.page));
-    const pages = new Set(sentences.filter(s => s.type === "caption" && isCaption(s.text) && !have.has(s.page)).map(s => s.page));
-    for (const n of pages) {
+    const captioned = new Set(sentences.filter(s => s.type === "caption" && isCaption(s.text)).map(s => s.page));
+    // Cropped figures that were saved without their place on the page.
+    for (const figure of kept.filter(f => f.rect && f.after === null && captioned.has(f.page))) {
+      figure.after = textAbove(figure, await pageLines(await pdf.getPage(figure.page), figure.page));
+    }
+    for (const n of [...captioned].filter(n => !have.has(n))) {
       try {
         const drawn = await findDrawn(await pdf.getPage(n), n);
         if (drawn) kept.push(drawn);

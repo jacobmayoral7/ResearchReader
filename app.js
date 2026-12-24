@@ -1210,11 +1210,11 @@ function renderLibrary() {
 // Documents added before the current text cleanup are brought up to date the
 // first time they're opened: split sentences joined, chapters re-read. The
 // reading position and notes move with their sentences.
-const CLEANUP_VERSION = 1;
+const CLEANUP_VERSION = 2;
 const upgrades = new Map(); // id -> promise, so one document is never done twice
 
 async function upgradeDoc(doc) {
-  const isPdf = doc.totalPages > 1;
+  const isPdf = doc.totalPages > 1 && !doc.cleanup; // sentences are only joined once
   const { sentences, map } = isPdf
     ? Cleanup.joinSplitSentences(doc.sentences)
     : { sentences: doc.sentences, map: doc.sentences.map((s, i) => i) };
@@ -1587,8 +1587,6 @@ function spokenTextFor(i) {
   if (chapter && /^chapter\s+\d+$/i.test(sentence.text) && next && isSkippedSentence(next)) {
     spoken = `${chapter.title}.`;
   }
-  const figure = Describe.spokenAfter(i);
-  if (figure) spoken = `${spoken} ${applyPronunciations(figure)}`.trim();
   return spoken;
 }
 
@@ -1622,7 +1620,7 @@ function ownVoiceId() {
 
 // Anything that changes what would be read; audio made before such a change is stale.
 function ownVoiceKey() {
-  return [state.currentDoc.id, els["voice-select"].value, els["skip-parens"].checked, els["skip-cites"].checked, els["skip-refs"].checked, Describe.version(),
+  return [state.currentDoc.id, els["voice-select"].value, els["skip-parens"].checked, els["skip-cites"].checked, els["skip-refs"].checked,
     els["skip-extras"].checked, els["chapter-only"].checked, sleep.chapter, localStorage.getItem("ra-pron")].join("|");
 }
 
@@ -2487,6 +2485,7 @@ async function init() {
   }
   els["skip-parens"].checked = localStorage.getItem("ra-skip-parens") === "1";
   els["skip-cites"].checked = localStorage.getItem("ra-skip-cites") !== "0"; // on unless turned off
+  localStorage.removeItem("ra-anthropic-key"); // figure descriptions were removed; keep no key behind
   els["chapter-only"].checked = localStorage.getItem("ra-chapter-only") === "1";
   const savedSkipRefs = localStorage.getItem("ra-skip-refs");
   els["skip-refs"].checked = savedSkipRefs === null ? true : savedSkipRefs === "1";

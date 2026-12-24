@@ -24,12 +24,6 @@ A tiny personal website for reading PDFs (papers, book chapters, class readings)
   page, which covers tables and charts that aren't stored as pictures. The PDF is
   kept in your browser for this. Documents added earlier offer **Add the PDF
   again**, which keeps your place and notes.
-- **Figure descriptions (optional, AI)**: under any figure, **Describe this figure**
-  has Claude say what it shows, and the description is read when listening reaches
-  it. Settings can describe a whole chapter's figures at once. This uses your own
-  [Anthropic API key](https://platform.claude.com/settings/keys) (about 1 to 2 cents
-  a figure), stored only in your browser. The figure, its caption and nearby text are
-  sent to Anthropic only when you ask.
 - **Notes**: press the bookmark button (or `N`, or double-click a sentence) to mark
   what matters, with or without a comment. **Notes** lists them all, jumps back to
   each one, and copies or saves them as a text file. Notes stay on the device
